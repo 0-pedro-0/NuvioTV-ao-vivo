@@ -184,8 +184,15 @@ fun TvChannelPreviewPanel(
                 ) {
                     val backdropUrl = channel.poster ?: channel.logo
                     if (!backdropUrl.isNullOrBlank()) {
+                        val backdropCtx = androidx.compose.ui.platform.LocalContext.current
+                        val backdropReq = remember(backdropUrl, backdropCtx) {
+                            coil3.request.ImageRequest.Builder(backdropCtx)
+                                .data(backdropUrl)
+                                .size(480, 270)
+                                .build()
+                        }
                         AsyncImage(
-                            model = backdropUrl,
+                            model = backdropReq,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier

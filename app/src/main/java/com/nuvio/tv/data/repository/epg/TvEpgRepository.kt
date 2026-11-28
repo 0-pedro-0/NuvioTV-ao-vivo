@@ -66,14 +66,14 @@ class TvEpgRepository @Inject constructor(
                 id = "default_epg_pt1",
                 name = "Portugal & Europa (PT1)",
                 url = "https://epgshare01.online/epgshare01/epg_ripper_PT1.xml.gz",
-                isEnabled = true,
+                isEnabled = false,
                 isDefault = true,
             ),
             EpgSourceConfig(
                 id = "default_epg_us1",
                 name = "Estados Unidos / USA (US1)",
                 url = "https://epgshare01.online/epgshare01/epg_ripper_US1.xml.gz",
-                isEnabled = true,
+                isEnabled = false,
                 isDefault = true,
             )
         )
@@ -127,9 +127,10 @@ class TvEpgRepository @Inject constructor(
     fun initialize() {
         if (isInitialized) return
         isInitialized = true
+        val defaultEnabledIds = DEFAULT_EPG_SOURCES.filter { it.isEnabled }.map { it.id }.toSet()
         scope.launch {
             val initialIds = tvChannelsDataStore.enabledEpgSourceIds.firstOrNull()
-            val initialSet = initialIds ?: DEFAULT_EPG_SOURCES.map { it.id }.toSet()
+            val initialSet = initialIds ?: defaultEnabledIds
             _uiState.update { state ->
                 state.copy(
                     epgSources = DEFAULT_EPG_SOURCES.map { src ->
@@ -140,7 +141,7 @@ class TvEpgRepository @Inject constructor(
             syncEpg(forceRefresh = false)
 
             tvChannelsDataStore.enabledEpgSourceIds.collect { savedEnabledIds ->
-                val enabledSet = savedEnabledIds ?: DEFAULT_EPG_SOURCES.map { it.id }.toSet()
+                val enabledSet = savedEnabledIds ?: defaultEnabledIds
                 _uiState.update { state ->
                     state.copy(
                         epgSources = DEFAULT_EPG_SOURCES.map { src ->
@@ -179,9 +180,8 @@ class TvEpgRepository @Inject constructor(
             }
 
             for (source in activeSources) {
-                val xml = fetchEpgXml(source.id, source.url, forceRefresh)
-                if (!xml.isNullOrBlank()) {
-                    val parseResult = XmlTvParser.parse(xml)
+                val parseResult = fetchAndParseEpgStream(source.id, source.url, forceRefresh)
+                if (parseResult != null) {
                     synchronized(this@TvEpgRepository) {
                         for ((id, channel) in parseResult.channels) {
                             cachedChannels[id] = channel
@@ -319,50 +319,72 @@ class TvEpgRepository @Inject constructor(
         return filtered.joinToString("")
     }
 
-    private suspend fun fetchEpgXml(sourceId: String, url: String, forceRefresh: Boolean): String? =
-        withContext(Dispatchers.IO) {
-            val sanitizedId = sourceId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-            val cacheDir = File(context.cacheDir, "nuvio_epg_cache").apply { mkdirs() }
-            val cacheFile = File(cacheDir, "epg_$sanitizedId.xml")
+    private suspend fun fetchAndParseEpgStream(
+        sourceId: String,
+        url: String,
+        forceRefresh: Boolean
+    ): XmlTvParseResult? = withContext(Dispatchers.IO) {
+        val sanitizedId = sourceId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val cacheDir = File(context.cacheDir, "nuvio_epg_cache").apply { mkdirs() }
+        // Remove eventual cache .xml legado descompactado para liberar espaço interno na Mi Stick 4K
+        runCatching { File(cacheDir, "epg_$sanitizedId.xml").takeIf { it.exists() }?.delete() }
+        val cacheFile = File(cacheDir, "epg_$sanitizedId.bin")
 
-            // 1. Cache local válido (24h)
-            if (!forceRefresh && cacheFile.exists()) {
-                val age = System.currentTimeMillis() - cacheFile.lastModified()
-                if (age in 0 until (24 * 3600_000L)) {
-                    return@withContext runCatching { cacheFile.readText(StandardCharsets.UTF_8) }.getOrNull()
+        fun parseCachedFile(file: File): XmlTvParseResult? = runCatching {
+            file.inputStream().use { raw ->
+                val buffered = BufferedInputStream(raw, 32 * 1024)
+                buffered.mark(4)
+                val b1 = buffered.read()
+                val b2 = buffered.read()
+                buffered.reset()
+                val isGzip = (b1 == 0x1F && b2 == 0x8B)
+                val decodedStream: InputStream = if (isGzip) GZIPInputStream(buffered, 32 * 1024) else buffered
+                java.io.BufferedReader(InputStreamReader(decodedStream, StandardCharsets.UTF_8), 16 * 1024).use { reader ->
+                    XmlTvParser.parseStream(reader)
                 }
             }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to stream-parse EPG $sourceId: ${err.message}")
+        }.getOrNull()
 
-            // 2. Download
-            runCatching {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Nuvio/1.0 (Google TV)")
-                    .build()
-
-                epgHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@withContext null
-                    val body = response.body ?: return@withContext null
-                    val buffered = BufferedInputStream(body.byteStream(), 64 * 1024)
-
-                    buffered.mark(4)
-                    val b1 = buffered.read()
-                    val b2 = buffered.read()
-                    buffered.reset()
-
-                    val isGzip = (b1 == 0x1F && b2 == 0x8B) || url.lowercase().endsWith(".gz")
-                    val inputStream: InputStream = if (isGzip) GZIPInputStream(buffered, 64 * 1024) else buffered
-
-                    val text = InputStreamReader(inputStream, StandardCharsets.UTF_8).use { it.readText() }
-                    if (text.isNotBlank()) {
-                        runCatching {
-                            val temp = File(cacheDir, "epg_${sanitizedId}_temp.xml")
-                            temp.writeText(text, StandardCharsets.UTF_8)
-                            temp.renameTo(cacheFile)
-                        }
-                    }
-                    text
-                }
-            }.getOrNull()
+        // 1. Cache local compacto válido (12h)
+        if (!forceRefresh && cacheFile.exists() && cacheFile.length() > 64L) {
+            val age = System.currentTimeMillis() - cacheFile.lastModified()
+            if (age in 0 until (12 * 3600_000L)) {
+                parseCachedFile(cacheFile)?.let { return@withContext it }
+            }
         }
+
+        // 2. Download direto em stream para arquivo compacto (.gz preservado no disco, zero String gigante na RAM)
+        val downloaded = runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "NuvioTV/1.0 (Android TV)")
+                .build()
+
+            epgHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                val body = response.body ?: return@use false
+                val tempFile = File(cacheDir, "epg_${sanitizedId}_temp.bin")
+                body.byteStream().use { input ->
+                    tempFile.outputStream().buffered(32 * 1024).use { output ->
+                        input.copyTo(output, 32 * 1024)
+                    }
+                }
+                if (tempFile.length() > 64L) {
+                    if (cacheFile.exists()) cacheFile.delete()
+                    tempFile.renameTo(cacheFile)
+                } else {
+                    tempFile.delete()
+                    false
+                }
+            }
+        }.getOrDefault(false)
+
+        if (downloaded || cacheFile.exists()) {
+            parseCachedFile(cacheFile)
+        } else {
+            null
+        }
+    }
 }

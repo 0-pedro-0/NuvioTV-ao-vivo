@@ -38,8 +38,13 @@ class TvChannelsViewModel @Inject constructor(
 
         val isAutoplay = uiState.value.channelAutoplay
         if (!isAutoplay) {
-            repository.selectChannelMetadata(channel)
-            playerPool.stop()
+            if (uiState.value.isPreviewPlaybackActive) {
+                playerPool.stop()
+            }
+            focusDebounceJob = viewModelScope.launch {
+                delay(120L)
+                repository.selectChannelMetadata(channel)
+            }
         } else {
             focusDebounceJob = viewModelScope.launch {
                 delay(450L)

@@ -20,6 +20,10 @@ class DeepLinkParserTest {
             AppDeepLink.AddonInstall("https://free.nebulapro.xyz/sports/i/free/manifest.json"),
             DeepLinkParser.parse("nuvio://free.nebulapro.xyz/sports/i/free/manifest.json")
         )
+        assertEquals(
+            AppDeepLink.AddonInstall("https://free.nebulapro.xyz/sports/i/free/manifest.json"),
+            DeepLinkParser.parse("nuviolive://free.nebulapro.xyz/sports/i/free/manifest.json")
+        )
     }
 
     @Test

@@ -168,10 +168,31 @@ private sealed interface ExperienceModeLoadState {
 @Composable
 private fun rememberSettingsSectionSpecs() = listOf(
     SettingsSectionSpec(
-        category = SettingsCategory.EXPERIENCE,
-        title = stringResource(R.string.settings_experience),
-        icon = Icons.Default.Tune,
-        subtitle = stringResource(R.string.settings_experience_subtitle),
+        category = SettingsCategory.TV_CHANNELS,
+        title = stringResource(R.string.settings_tv_channels),
+        icon = Icons.Rounded.Tv,
+        subtitle = stringResource(R.string.settings_tv_channels_subtitle),
+        destination = SettingsSectionDestination.Inline
+    ),
+    SettingsSectionSpec(
+        category = SettingsCategory.CONTENT_DISCOVERY,
+        title = stringResource(R.string.settings_content_discovery),
+        icon = Icons.Default.Explore,
+        subtitle = stringResource(R.string.settings_content_discovery_subtitle),
+        destination = SettingsSectionDestination.Inline
+    ),
+    SettingsSectionSpec(
+        category = SettingsCategory.PLAYBACK,
+        title = stringResource(R.string.settings_playback),
+        icon = Icons.Rounded.PlayArrow,
+        subtitle = stringResource(R.string.settings_playback_subtitle),
+        destination = SettingsSectionDestination.Inline
+    ),
+    SettingsSectionSpec(
+        category = SettingsCategory.APPEARANCE,
+        title = stringResource(R.string.appearance_title),
+        icon = Icons.Default.Palette,
+        subtitle = stringResource(R.string.appearance_subtitle),
         destination = SettingsSectionDestination.Inline
     ),
     SettingsSectionSpec(
@@ -189,66 +210,17 @@ private fun rememberSettingsSectionSpecs() = listOf(
         destination = SettingsSectionDestination.Inline
     ),
     SettingsSectionSpec(
-        category = SettingsCategory.APPEARANCE,
-        title = stringResource(R.string.appearance_title),
-        icon = Icons.Default.Palette,
-        subtitle = stringResource(R.string.appearance_subtitle),
+        category = SettingsCategory.ADVANCED,
+        title = stringResource(R.string.settings_advanced),
+        icon = Icons.Default.Build,
+        subtitle = stringResource(R.string.settings_advanced_subtitle),
         destination = SettingsSectionDestination.Inline
-    ),
-    SettingsSectionSpec(
-        category = SettingsCategory.LAYOUT,
-        title = stringResource(R.string.settings_layout),
-        icon = Icons.Default.GridView,
-        subtitle = stringResource(R.string.settings_layout_subtitle),
-        destination = SettingsSectionDestination.Inline
-    ),
-    SettingsSectionSpec(
-        category = SettingsCategory.CONTENT_DISCOVERY,
-        title = stringResource(R.string.settings_content_discovery),
-        icon = Icons.Default.Explore,
-        subtitle = stringResource(R.string.settings_content_discovery_subtitle),
-        destination = SettingsSectionDestination.Inline
-    ),
-    SettingsSectionSpec(
-        category = SettingsCategory.TV_CHANNELS,
-        title = stringResource(R.string.settings_tv_channels),
-        icon = Icons.Rounded.Tv,
-        subtitle = stringResource(R.string.settings_tv_channels_subtitle),
-        destination = SettingsSectionDestination.Inline
-    ),
-    SettingsSectionSpec(
-        category = SettingsCategory.INTEGRATION,
-        title = stringResource(R.string.settings_integration),
-        icon = Icons.Default.Link,
-        subtitle = "",
-        destination = SettingsSectionDestination.Inline
-    ),
-    SettingsSectionSpec(
-        category = SettingsCategory.PLAYBACK,
-        title = stringResource(R.string.settings_playback),
-        icon = Icons.Rounded.PlayArrow,
-        subtitle = stringResource(R.string.settings_playback_subtitle),
-        destination = SettingsSectionDestination.Inline
-    ),
-    SettingsSectionSpec(
-        category = SettingsCategory.TRACKING,
-        title = stringResource(R.string.settings_tracking_title),
-        icon = Icons.Default.Sync,
-        subtitle = stringResource(R.string.settings_tracking_subtitle),
-        destination = SettingsSectionDestination.External
     ),
     SettingsSectionSpec(
         category = SettingsCategory.ABOUT,
         title = stringResource(R.string.about_title),
         icon = Icons.Default.Info,
         subtitle = stringResource(R.string.settings_about_subtitle),
-        destination = SettingsSectionDestination.Inline
-    ),
-    SettingsSectionSpec(
-        category = SettingsCategory.ADVANCED,
-        title = stringResource(R.string.settings_advanced),
-        icon = Icons.Default.Build,
-        subtitle = stringResource(R.string.settings_advanced_subtitle),
         destination = SettingsSectionDestination.Inline
     ),
     SettingsSectionSpec(
@@ -298,13 +270,12 @@ fun SettingsScreen(
         allSectionSpecs.filter { section ->
             when (section.category) {
                 SettingsCategory.EXPERIENCE -> false
+                SettingsCategory.LAYOUT -> false
+                SettingsCategory.INTEGRATION -> false
+                SettingsCategory.TRACKING -> false
                 SettingsCategory.DEBUG -> BuildConfig.IS_DEBUG_BUILD && !isEssentialMode
                 SettingsCategory.PROFILES -> isPrimaryProfileActive
                 SettingsCategory.ACCOUNT -> isPrimaryProfileActive
-                SettingsCategory.LAYOUT -> true
-                SettingsCategory.CONTENT_DISCOVERY -> true
-                SettingsCategory.INTEGRATION -> true
-                SettingsCategory.ADVANCED -> true
                 else -> true
             }
         }
@@ -314,7 +285,7 @@ fun SettingsScreen(
     val isHorizonStyle = NuvioTheme.settingsUiStyle == SettingsUiStyle.HORIZON
     var selectedCategory by rememberSaveable {
         mutableStateOf(
-            visibleSections.firstOrNull()?.category ?: SettingsCategory.APPEARANCE
+            visibleSections.firstOrNull()?.category ?: SettingsCategory.TV_CHANNELS
         )
     }
     val railFocusRequesters = remember(visibleSections) {
@@ -462,7 +433,7 @@ fun SettingsScreen(
 
     LaunchedEffect(visibleSections) {
         if (visibleSections.none { it.category == selectedCategory }) {
-            selectedCategory = visibleSections.firstOrNull()?.category ?: SettingsCategory.APPEARANCE
+            selectedCategory = visibleSections.firstOrNull()?.category ?: SettingsCategory.TV_CHANNELS
         }
     }
 

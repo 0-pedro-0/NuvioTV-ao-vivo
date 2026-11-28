@@ -61,20 +61,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <receiver
-            android:name=".core.sync.androidtv.TvChannelBootReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.media.tv.action.INITIALIZE_PROGRAMS" />
-            </intent-filter>
-        </receiver>
-
-        <service
-            android:name=".core.sync.androidtv.TvChannelRefreshJobService"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
-
         <service
             android:name=".core.player.ExternalPlaybackKeepAliveService"
             android:exported="false"
@@ -92,7 +78,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="nuvio" />
+                <data android:scheme="nuviolive" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

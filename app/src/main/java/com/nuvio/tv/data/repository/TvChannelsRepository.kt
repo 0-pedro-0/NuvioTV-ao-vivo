@@ -54,6 +54,24 @@ class TvChannelsRepository @Inject constructor(
             "stream", "streams", "broadcast", "broadcasts", "radio", "sports",
             "sport", "events", "event", "news", "cctv", "feed", "feeds", "other"
         )
+
+        private val VOD_ONLY_TYPES = setOf("movie", "movies", "series", "anime")
+
+        fun isTvCatalogStatic(type: String, id: String = "", name: String = ""): Boolean {
+            val t = type.lowercase().trim()
+            val i = id.lowercase().trim()
+            val n = name.lowercase().trim()
+            if (TV_CATALOG_TYPES.contains(t)) return true
+            if (i.contains("tv") || i.contains("channel") || i.contains("iptv") || i.contains("live") || i.contains("aovivo") || i.contains("canal")) return true
+            if (n.contains("tv") || n.contains("canal") || n.contains("canais") || n.contains("channel") || n.contains("iptv") || n.contains("ao vivo")) return true
+            return false
+        }
+
+        fun filterLiveTvCatalogs(catalogs: List<com.nuvio.tv.domain.model.CatalogDescriptor>): List<com.nuvio.tv.domain.model.CatalogDescriptor> {
+            val explicitTv = catalogs.filter { isTvCatalogStatic(it.rawType, it.id, it.name) }
+            if (explicitTv.isNotEmpty()) return explicitTv
+            return catalogs.filterNot { VOD_ONLY_TYPES.contains(it.rawType.lowercase().trim()) }
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -293,7 +311,7 @@ class TvChannelsRepository @Inject constructor(
             val selectedAddons = allAddons.filter { selectedUrls.contains(it.baseUrl) }
 
             val catalogTasks = selectedAddons.flatMap { addon ->
-                addon.catalogs.map { catalog -> addon to catalog }
+                filterLiveTvCatalogs(addon.catalogs).map { catalog -> addon to catalog }
             }
 
             val catalogResults = coroutineScope {

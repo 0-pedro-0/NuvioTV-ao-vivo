@@ -61,7 +61,7 @@ import com.nuvio.tv.ui.screens.home.HeroBackdropState
 @Composable
 fun NuvioNavHost(
     navController: NavHostController,
-    startDestination: String = Screen.Home.route,
+    startDestination: String = Screen.TvChannels.route,
     hideBuiltInHeaders: Boolean = false
 ) {
     PlaybackAvailabilityProvider {
@@ -1295,11 +1295,13 @@ private fun PlaybackNavHost(
         }
 
         composable(Screen.AddonManager.route) {
+            val fromSettings = navController.previousBackStackEntry?.destination?.route == Screen.Settings.route
             AddonManagerScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
+                enableBackHandler = fromSettings,
                 onBackPress = { navController.popBackStack() },
-                onNavigateToCatalogOrder = { navController.navigate(Screen.CatalogOrder.route) },
-                onNavigateToCollections = { navController.navigate(Screen.Collections.route) }
+                onNavigateToCatalogOrder = {},
+                onNavigateToCollections = {}
             )
         }
 

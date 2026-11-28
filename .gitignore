@@ -10,6 +10,8 @@ local.dev.properties
 apks/
 *.log
 *.jks
+!app/keystore/
+!app/keystore/nuvio-livetv.jks
 *.keystore
 nuviotv.jks
 .DS_Store

@@ -124,7 +124,8 @@ fun AddonManagerScreen(
     showBuiltInHeader: Boolean = true,
     onBackPress: () -> Unit = {},
     onNavigateToCatalogOrder: () -> Unit = {},
-    onNavigateToCollections: () -> Unit = {}
+    onNavigateToCollections: () -> Unit = {},
+    enableBackHandler: Boolean = true
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val firstAddonToggleFocusRequester = remember { FocusRequester() }
@@ -145,8 +146,8 @@ fun AddonManagerScreen(
         }
         return
     }
-    val isEssential = experienceMode == ExperienceMode.ESSENTIAL
-    val webConfigMode = viewModel.webConfigMode(experienceMode ?: ExperienceMode.ADVANCED)
+    val isEssential = true
+    val webConfigMode = com.nuvio.tv.core.server.AddonWebConfigMode.ADDONS_ONLY
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -157,23 +158,11 @@ fun AddonManagerScreen(
     val deleteDialogFocusRequester = remember { FocusRequester() }
     var isEditing by remember { mutableStateOf(false) }
     var addonUrlPendingDeletion by remember { mutableStateOf<String?>(null) }
-    val hasHomeVisibleCatalogs = remember(uiState.installedAddons) {
-        uiState.installedAddons.any { addon ->
-            addon.enabled && addon.catalogs.any { catalog -> !catalog.isSearchOnlyCatalog() }
-        }
-    }
-    val manageFromPhoneSubtitle = if (webConfigMode == com.nuvio.tv.core.server.AddonWebConfigMode.COLLECTIONS_ONLY) {
-        stringResource(R.string.addon_manage_collections_from_phone_subtitle)
-    } else {
-        stringResource(R.string.addon_manage_from_phone_subtitle)
-    }
-    val qrInstruction = if (webConfigMode == com.nuvio.tv.core.server.AddonWebConfigMode.COLLECTIONS_ONLY) {
-        stringResource(R.string.addon_qr_collections_scan_instruction)
-    } else {
-        stringResource(R.string.addon_qr_scan_instruction)
-    }
+    val hasHomeVisibleCatalogs = false
+    val manageFromPhoneSubtitle = stringResource(R.string.addon_manage_from_phone_subtitle)
+    val qrInstruction = stringResource(R.string.addon_qr_scan_instruction)
 
-    BackHandler { onBackPress() }
+    BackHandler(enabled = enableBackHandler) { onBackPress() }
 
     val defaultRefreshAddonsSubtitle = stringResource(R.string.addon_refresh_default_subtitle)
     val refreshedAddonsSubtitle = stringResource(R.string.addon_refresh_done_subtitle)

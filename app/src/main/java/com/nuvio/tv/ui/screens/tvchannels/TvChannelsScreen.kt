@@ -602,38 +602,37 @@ fun TvChannelsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Botão de Busca por Voz (Separado, padrão SearchScreen)
+                // Botão de Busca por Voz (animado apenas quando o microfone está ativo para poupar GPU Mali-G31)
                 val themeAccent = NuvioTheme.colors.Secondary
-                val pulseTransition = rememberInfiniteTransition(label = "voicePulseChannels")
-                val pulseScale by pulseTransition.animateFloat(
-                    initialValue = 1f,
-                    targetValue = 1.35f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(800, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "pulseScaleChannels"
-                )
-                val pulseAlpha by pulseTransition.animateFloat(
-                    initialValue = 0.5f,
-                    targetValue = 0f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(800, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "pulseAlphaChannels"
-                )
-                val animatedRms by animateFloatAsState(
-                    targetValue = if (isVoiceListening) voiceRmsLevel else 0f,
-                    animationSpec = tween(100),
-                    label = "rmsChannels"
-                )
-
                 Box(
                     modifier = Modifier.size(54.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isVoiceListening) {
+                        val pulseTransition = rememberInfiniteTransition(label = "voicePulseChannels")
+                        val pulseScale by pulseTransition.animateFloat(
+                            initialValue = 1f,
+                            targetValue = 1.35f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(800, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart
+                            ),
+                            label = "pulseScaleChannels"
+                        )
+                        val pulseAlpha by pulseTransition.animateFloat(
+                            initialValue = 0.5f,
+                            targetValue = 0f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(800, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart
+                            ),
+                            label = "pulseAlphaChannels"
+                        )
+                        val animatedRms by animateFloatAsState(
+                            targetValue = voiceRmsLevel,
+                            animationSpec = tween(100),
+                            label = "rmsChannels"
+                        )
                         Canvas(modifier = Modifier.matchParentSize()) {
                             val radius = (size.minDimension / 2f) * pulseScale
                             drawCircle(

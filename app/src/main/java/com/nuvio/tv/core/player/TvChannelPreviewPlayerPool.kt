@@ -90,21 +90,25 @@ class TvChannelPreviewPlayerPool @Inject constructor(
     }
 
     private fun createPlayer(): ExoPlayer {
-        // Buffer balanceado para TV ao vivo: rápido para iniciar (1.5s), mas com margem (50s)
-        // para absorver variações de rota sem entrar em buffering eterno
+        // Otimizado para Xiaomi Mi TV Stick 4K (Amlogic S905Y4 / 2GB RAM):
+        // - Início rápido (1.2s) com teto estrito de 24 MB em RAM para evitar GC/OOM em streams FHD/4K
+        // - Prioridade total aos decodificadores de hardware (MediaCodec VPU) com fallback para extensões
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 50_000,
-                /* bufferForPlaybackMs = */ 1_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 3_000
+                /* minBufferMs = */ 6_000,
+                /* maxBufferMs = */ 20_000,
+                /* bufferForPlaybackMs = */ 1_200,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false)
             .build()
 
         val renderersFactory = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
 
         val trackSelector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()

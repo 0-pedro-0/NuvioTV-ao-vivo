@@ -89,11 +89,11 @@ val useLocalFfmpegDecoder = truthy(
 val releaseStoreFilePath = env("NUVIO_RELEASE_STORE_FILE")
     ?: localProperties.getProperty("NUVIO_RELEASE_STORE_FILE")
 val releaseKeyAliasValue = env("NUVIO_RELEASE_KEY_ALIAS")
-    ?: localProperties.getProperty("NUVIO_RELEASE_KEY_ALIAS", "nuviotv")
+    ?: localProperties.getProperty("NUVIO_RELEASE_KEY_ALIAS", "nuviolivetv")
 val releaseKeyPasswordValue = env("NUVIO_RELEASE_KEY_PASSWORD")
-    ?: localProperties.getProperty("NUVIO_RELEASE_KEY_PASSWORD", "815787")
+    ?: localProperties.getProperty("NUVIO_RELEASE_KEY_PASSWORD", "nuviolivetv")
 val releaseStorePasswordValue = env("NUVIO_RELEASE_STORE_PASSWORD")
-    ?: localProperties.getProperty("NUVIO_RELEASE_STORE_PASSWORD", "815787")
+    ?: localProperties.getProperty("NUVIO_RELEASE_STORE_PASSWORD", "nuviolivetv")
 
 android {
     namespace = "com.nuvio.tv"
@@ -101,24 +101,24 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "com.nuvio.tv"
+        applicationId = "com.nuvio.livetv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1062
+        versionCode = 1063
         versionName = "1.0.0"
 
-        buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
-        buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "")}\"")
-        buildConfigField("String", "TRAILER_API_URL", "\"${localProperties.getProperty("TRAILER_API_URL", "")}\"")
-        buildConfigField("String", "IMDB_RATINGS_API_BASE_URL", "\"${localProperties.getProperty("IMDB_RATINGS_API_BASE_URL", "")}\"")
-        buildConfigField("String", "IMDB_TAPFRAME_API_BASE_URL", "\"${localProperties.getProperty("IMDB_TAPFRAME_API_BASE_URL", "")}\"")
-        buildConfigField("String", "TRAKT_CLIENT_ID", buildConfigString(resolveProperty(devProperties, localProperties, "TRAKT_CLIENT_ID", "5783db7c46a5b22f072d4b224f9bd7dc2cbaba66dbe3515d1feb59e3ca72394c")))
-        buildConfigField("String", "TRAKT_CLIENT_SECRET", buildConfigString(resolveProperty(devProperties, localProperties, "TRAKT_CLIENT_SECRET", "bf6e7561dafee902f5a2a67d2b31feac1563632f331f3958c978aff6389ea384")))
-        buildConfigField("String", "TRAKT_API_URL", "\"${localProperties.getProperty("TRAKT_API_URL", "https://api.trakt.tv/")}\"")
-        buildConfigField("String", "TRAKT_REDIRECT_URI", "\"${localProperties.getProperty("TRAKT_REDIRECT_URI", "urn:ietf:wg:oauth:2.0:oob")}\"")
-        buildConfigField("String", "SIMKL_CLIENT_ID", buildConfigString(resolveProperty(devProperties, localProperties, "SIMKL_CLIENT_ID", "dc20e0db975583b15096267cee79cd23b1f56d4bd301ce3c51e4a96a49c834a6")))
-        buildConfigField("String", "SIMKL_APP_NAME", buildConfigString(resolveProperty(devProperties, localProperties, "SIMKL_APP_NAME", "nuvio")))
-        buildConfigField("String", "TMDB_API_KEY", buildConfigString(resolveProperty(devProperties, localProperties, "TMDB_API_KEY", "439c478a771f35c05022f9feabcca01c")))
+        buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"\"")
+        buildConfigField("String", "INTRODB_API_URL", "\"\"")
+        buildConfigField("String", "TRAILER_API_URL", "\"\"")
+        buildConfigField("String", "IMDB_RATINGS_API_BASE_URL", "\"\"")
+        buildConfigField("String", "IMDB_TAPFRAME_API_BASE_URL", "\"\"")
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"\"")
+        buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"\"")
+        buildConfigField("String", "TRAKT_API_URL", "\"https://api.trakt.tv/\"")
+        buildConfigField("String", "TRAKT_REDIRECT_URI", "\"urn:ietf:wg:oauth:2.0:oob\"")
+        buildConfigField("String", "SIMKL_CLIENT_ID", "\"\"")
+        buildConfigField("String", "SIMKL_APP_NAME", "\"nuviotv\"")
+        buildConfigField("String", "TMDB_API_KEY", "\"\"")
         buildConfigField("String", "TV_LOGIN_WEB_BASE_URL", "\"${localProperties.getProperty("TV_LOGIN_WEB_BASE_URL", "https://nuvio.tv/tv-login")}\"")
         buildConfigField("String", "DEVICE_LOGIN_WEB_BASE_URL", "\"${localProperties.getProperty("DEVICE_LOGIN_WEB_BASE_URL", "https://nuvio.tv/link")}\"")
         buildConfigField("boolean", "DOVI_NATIVE_ENABLED", enableDoviNative.toString())
@@ -146,9 +146,9 @@ android {
 
         // In-app updater (GitHub Releases)
         val githubOwner = env("GITHUB_OWNER")
-            ?: resolveProperty(devProperties, localProperties, "GITHUB_OWNER", "MarechalSp")
+            ?: resolveProperty(devProperties, localProperties, "GITHUB_OWNER", "0-pedro-0")
         val githubRepo = env("GITHUB_REPO")
-            ?: resolveProperty(devProperties, localProperties, "GITHUB_REPO", "NuvioGTvMod")
+            ?: resolveProperty(devProperties, localProperties, "GITHUB_REPO", "NuvioTV-ao-vivo")
         buildConfigField("String", "GITHUB_OWNER", "\"$githubOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
     }
@@ -159,18 +159,18 @@ android {
             dimension = "distribution"
             buildConfigField("boolean", "FEATURE_PLUGINS_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_IN_APP_UPDATES_ENABLED", "true")
-            buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "true")
-            buildConfigField("boolean", "FEATURE_EXTERNAL_TRAILERS_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "false")
+            buildConfigField("boolean", "FEATURE_EXTERNAL_TRAILERS_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_EXTERNAL_PLAYBACK_KEEP_ALIVE_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_CUSTOM_SERVER_CONNECTIONS_ENABLED", "true")
         }
         create("playstore") {
             dimension = "distribution"
-            applicationId = "com.nuvio.app"
+            applicationId = "com.nuvio.livetv.store"
             buildConfigField("boolean", "FEATURE_PLUGINS_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_IN_APP_UPDATES_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "false")
-            buildConfigField("boolean", "FEATURE_EXTERNAL_TRAILERS_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_EXTERNAL_TRAILERS_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_EXTERNAL_PLAYBACK_KEEP_ALIVE_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_CUSTOM_SERVER_CONNECTIONS_ENABLED", "false")
         }
@@ -188,14 +188,14 @@ android {
         create("release") {
             keyAlias = releaseKeyAliasValue
             keyPassword = releaseKeyPasswordValue
-            storeFile = releaseStoreFilePath?.let(::file) ?: file("../nuviotv.jks")
+            storeFile = releaseStoreFilePath?.let(::file) ?: file("keystore/nuvio-livetv.jks")
             storePassword = releaseStorePasswordValue
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = if (releaseStoreFilePath?.let { file(it).exists() } == true || file("../nuviotv.jks").exists()) {
+            signingConfig = if (releaseStoreFilePath?.let { file(it).exists() } == true || file("keystore/nuvio-livetv.jks").exists()) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
@@ -277,12 +277,18 @@ android {
         }
     }
 
+    val targetAbis = (providers.gradleProperty("targetAbis").orNull ?: "armeabi-v7a,arm64-v8a,x86,x86_64")
+        .split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    val buildUniversalApk = providers.gradleProperty("buildUniversalApk").orNull?.toBoolean() ?: true
+
     splits {
         abi {
             isEnable = !buildingAppBundle
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-            isUniversalApk = true
+            include(*targetAbis.toTypedArray())
+            isUniversalApk = buildUniversalApk
         }
     }
 
@@ -319,6 +325,10 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // Remove o binário P2P de Torrent (~41.5 MB) para economizar armazenamento na Mi TV Stick 4K
+            excludes += listOf(
+                "**/libtorrserver.so"
+            )
             // Keep one consistent native set across dependencies.
             pickFirsts += listOf(
                 "lib/*/libc++_shared.so",
@@ -328,8 +338,7 @@ android {
                 "lib/*/libavformat.so",
                 "lib/*/libavutil.so",
                 "lib/*/libswscale.so",
-                "lib/*/libswresample.so",
-                "lib/*/libtorrserver.so"
+                "lib/*/libswresample.so"
             )
         }
     }
@@ -342,7 +351,7 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
-        variant.applicationId.set(if (isPlaystore) "com.nuvio.appdebug" else "com.nuviodebug.com")
+        variant.applicationId.set(if (isPlaystore) "com.nuvio.livetv.storedebug" else "com.nuvio.livetv.debug")
     }
 }
 

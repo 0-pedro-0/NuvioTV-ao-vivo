@@ -1,0 +1,71 @@
+name: Build Nuvio TV ARMv7
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-armv7-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-armv7:
+    name: Build Nuvio TV ARMv7 (Mi Stick 4K)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Prepare local properties
+        run: |
+          touch local.properties
+          touch local.dev.properties
+
+      - name: Run Unit Tests
+        run: >-
+          ./gradlew :app:testFullDebugUnitTest
+          --tests 'com.nuvio.tv.data.repository.epg.XmlTvParserStreamingTest'
+          --tests 'com.nuvio.tv.data.repository.TvCatalogFilterTest'
+          --tests 'com.nuvio.tv.domain.model.AdultChannelDetectorTest'
+          --tests 'com.nuvio.tv.core.deeplink.DeepLinkParserTest'
+          --tests 'com.nuvio.tv.ui.theme.ThemeBrandingTest'
+          --tests 'com.nuvio.tv.updater.*'
+          --stacktrace
+
+      - name: Assemble ARMv7 Release & Debug APKs
+        run: >-
+          ./gradlew :app:assembleFullRelease :app:assembleFullDebug
+          -PtargetAbis=armeabi-v7a
+          -PbuildUniversalApk=false
+          --stacktrace
+
+      - name: List generated APKs
+        run: ls -lh app/build/outputs/apk/full/release/ app/build/outputs/apk/full/debug/
+
+      - name: Upload Nuvio TV ARMv7 Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NuvioTV-ARMv7-Release
+          path: app/build/outputs/apk/full/release/app-full-armeabi-v7a-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Nuvio TV ARMv7 Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NuvioTV-ARMv7-Debug
+          path: app/build/outputs/apk/full/debug/app-full-armeabi-v7a-debug.apk
+          if-no-files-found: error
+          retention-days: 14

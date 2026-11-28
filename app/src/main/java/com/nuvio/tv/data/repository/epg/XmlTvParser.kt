@@ -1,5 +1,8 @@
 package com.nuvio.tv.data.repository.epg
 
+import java.io.Reader
+import java.io.StringReader
+
 data class XmlTvChannel(
     val id: String,
     val displayNames: List<String> = emptyList(),
@@ -14,16 +17,30 @@ data class XmlTvParseResult(
 
 object XmlTvParser {
 
-    /**
-     * Faz o parse de um conteúdo XMLTV com scanner sequencial de alta performance.
-     * Evita alocações massivas de Regex em strings grandes e descarta
-     * antecipadamente eventos fora da janela de retenção (48h passado até 4 dias futuro).
-     */
     fun parse(
         xmlContent: String,
         referenceEpochMs: Long = System.currentTimeMillis(),
-        windowPastHours: Long = 48L,
-        windowFutureHours: Long = 96L,
+        windowPastHours: Long = 3L,
+        windowFutureHours: Long = 24L,
+    ): XmlTvParseResult {
+        return parseStream(
+            reader = StringReader(xmlContent),
+            referenceEpochMs = referenceEpochMs,
+            windowPastHours = windowPastHours,
+            windowFutureHours = windowFutureHours
+        )
+    }
+
+    /**
+     * Faz o parse de um fluxo XMLTV em pequenos blocos (streaming), evitando alocar
+     * dezenas de megabytes de String na RAM limitada de dispositivos como Mi TV Stick 4K (2GB).
+     */
+    fun parseStream(
+        reader: Reader,
+        referenceEpochMs: Long = System.currentTimeMillis(),
+        windowPastHours: Long = 3L,
+        windowFutureHours: Long = 24L,
+        maxProgramsPerChannel: Int = 60,
     ): XmlTvParseResult {
         val minEpoch = referenceEpochMs - (windowPastHours * 3600_000L)
         val maxEpoch = referenceEpochMs + (windowFutureHours * 3600_000L)
@@ -32,166 +49,217 @@ object XmlTvParser {
         val programsMap = mutableMapOf<String, MutableList<EpgProgram>>()
         var totalParsed = 0
 
-        val len = xmlContent.length
+        val buf = StringBuilder(16 * 1024)
+        val chunk = CharArray(8 * 1024)
+        var eof = false
 
-        // PASSO 1: Parse de Canais (<channel ...> ... </channel>)
-        var cursor = 0
-        while (cursor < len) {
-            val start = xmlContent.indexOf("<channel", cursor)
-            if (start == -1) break
-
-            val tagClose = xmlContent.indexOf('>', start)
-            if (tagClose == -1) break
-
-            val isSelfClosing = xmlContent[tagClose - 1] == '/'
-            val end = if (isSelfClosing) tagClose + 1 else xmlContent.indexOf("</channel>", tagClose)
-            if (end == -1) break
-
-            val channelHeader = xmlContent.substring(start, tagClose)
-            val channelId = extractAttribute(channelHeader, "id")
-
-            if (!channelId.isNullOrBlank()) {
-                val names = mutableListOf<String>()
-                var iconUrl: String? = null
-
-                if (!isSelfClosing) {
-                    val body = xmlContent.substring(tagClose + 1, end)
-
-                    var nameCursor = 0
-                    while (nameCursor < body.length) {
-                        val nStart = body.indexOf("<display-name", nameCursor)
-                        if (nStart == -1) break
-                        val nClose = body.indexOf('>', nStart)
-                        if (nClose == -1) break
-                        val nEnd = body.indexOf("</display-name>", nClose)
-                        if (nEnd == -1) break
-
-                        val nameText = body.substring(nClose + 1, nEnd).decodeXml().trim()
-                        if (nameText.isNotBlank()) {
-                            names.add(nameText)
-                        }
-                        nameCursor = nEnd + 15
-                    }
-
-                    val iconStart = body.indexOf("<icon", 0)
-                    if (iconStart != -1) {
-                        val iconClose = body.indexOf('>', iconStart)
-                        if (iconClose != -1) {
-                            val iconHeader = body.substring(iconStart, iconClose)
-                            iconUrl = extractAttribute(iconHeader, "src")
-                        }
-                    }
+        fun fillBuffer(minNeeded: Int): Boolean {
+            while (!eof && buf.length < minNeeded) {
+                val read = reader.read(chunk)
+                if (read == -1) {
+                    eof = true
+                } else if (read > 0) {
+                    buf.append(chunk, 0, read)
                 }
-
-                channels[channelId] = XmlTvChannel(
-                    id = channelId,
-                    displayNames = names,
-                    iconUrl = iconUrl,
-                )
             }
-
-            cursor = if (isSelfClosing) end else end + 10
+            return buf.isNotEmpty()
         }
 
-        // PASSO 2: Parse de Programas (<programme start="..." stop="..." channel="..."> ... </programme>)
-        cursor = 0
-        while (cursor < len) {
-            val start = xmlContent.indexOf("<programme", cursor)
-            if (start == -1) break
+        while (true) {
+            if (!fillBuffer(32) && buf.isEmpty()) break
 
-            val tagClose = xmlContent.indexOf('>', start)
+            val chIdx = findTagStart(buf, "<channel")
+            val prIdx = findTagStart(buf, "<programme")
+
+            val nextIdx = when {
+                chIdx == -1 && prIdx == -1 -> -1
+                chIdx == -1 -> prIdx
+                prIdx == -1 -> chIdx
+                else -> minOf(chIdx, prIdx)
+            }
+
+            if (nextIdx == -1) {
+                if (eof) break
+                val keep = minOf(16, buf.length)
+                buf.delete(0, buf.length - keep)
+                val read = reader.read(chunk)
+                if (read == -1) {
+                    eof = true
+                    break
+                } else if (read > 0) {
+                    buf.append(chunk, 0, read)
+                }
+                continue
+            }
+
+            if (nextIdx > 0) {
+                buf.delete(0, nextIdx)
+            }
+
+            val isChannelTag = buf.startsWith("<channel")
+            val closeToken = if (isChannelTag) "</channel>" else "</programme>"
+
+            // Ensure header '>' is available
+            while (!eof && buf.indexOf(">") == -1 && buf.length < 65_536) {
+                val read = reader.read(chunk)
+                if (read == -1) eof = true else if (read > 0) buf.append(chunk, 0, read)
+            }
+
+            val tagClose = buf.indexOf(">")
             if (tagClose == -1) break
 
-            val isSelfClosing = xmlContent[tagClose - 1] == '/'
-            val end = if (isSelfClosing) tagClose + 1 else xmlContent.indexOf("</programme>", tagClose)
-            if (end == -1) break
+            val isSelfClosing = tagClose > 0 && buf[tagClose - 1] == '/'
+            var blockEnd: Int
+            if (isSelfClosing) {
+                blockEnd = tagClose + 1
+            } else {
+                var closeIdx = buf.indexOf(closeToken, tagClose + 1)
+                while (!eof && closeIdx == -1 && buf.length < 65_536) {
+                    val read = reader.read(chunk)
+                    if (read == -1) {
+                        eof = true
+                    } else if (read > 0) {
+                        buf.append(chunk, 0, read)
+                        closeIdx = buf.indexOf(closeToken, tagClose + 1)
+                    }
+                }
+                if (closeIdx == -1) {
+                    // Tag malformada ou truncada no fim do arquivo: avança além de '>'
+                    buf.delete(0, tagClose + 1)
+                    continue
+                }
+                blockEnd = closeIdx + closeToken.length
+            }
 
-            val progHeader = xmlContent.substring(start, tagClose)
-            val channelId = extractAttribute(progHeader, "channel")
-            val startStr = extractAttribute(progHeader, "start")
-            val stopStr = extractAttribute(progHeader, "stop")
+            val header = buf.substring(0, tagClose)
+            val body = if (isSelfClosing) "" else buf.substring(tagClose + 1, blockEnd - closeToken.length)
+            buf.delete(0, blockEnd)
 
-            if (!channelId.isNullOrBlank() && !startStr.isNullOrBlank() && !stopStr.isNullOrBlank()) {
-                val startEpoch = parseXmlTvDate(startStr)
-                val stopEpoch = parseXmlTvDate(stopStr)
-
-                if (startEpoch != null && stopEpoch != null && stopEpoch > startEpoch) {
-                    if (stopEpoch >= minEpoch && startEpoch <= maxEpoch) {
+            if (isChannelTag) {
+                val channelId = extractAttribute(header, "id")
+                if (!channelId.isNullOrBlank()) {
+                    val names = mutableListOf<String>()
+                    var iconUrl: String? = null
+                    if (body.isNotEmpty()) {
+                        var nameCursor = 0
+                        while (nameCursor < body.length) {
+                            val nStart = body.indexOf("<display-name", nameCursor)
+                            if (nStart == -1) break
+                            val nClose = body.indexOf('>', nStart)
+                            if (nClose == -1) break
+                            val nEnd = body.indexOf("</display-name>", nClose)
+                            if (nEnd == -1) break
+                            val nameText = body.substring(nClose + 1, nEnd).decodeXml().trim()
+                            if (nameText.isNotBlank()) names.add(nameText)
+                            nameCursor = nEnd + 15
+                        }
+                        val iconStart = body.indexOf("<icon", 0)
+                        if (iconStart != -1) {
+                            val iconClose = body.indexOf('>', iconStart)
+                            if (iconClose != -1) {
+                                iconUrl = extractAttribute(body.substring(iconStart, iconClose), "src")
+                            }
+                        }
+                    }
+                    channels[channelId] = XmlTvChannel(
+                        id = channelId,
+                        displayNames = names,
+                        iconUrl = iconUrl
+                    )
+                }
+            } else {
+                val channelId = extractAttribute(header, "channel")
+                val startStr = extractAttribute(header, "start")
+                val stopStr = extractAttribute(header, "stop")
+                if (!channelId.isNullOrBlank() && !startStr.isNullOrBlank() && !stopStr.isNullOrBlank()) {
+                    val startEpoch = parseXmlTvDate(startStr)
+                    val stopEpoch = parseXmlTvDate(stopStr)
+                    if (startEpoch != null && stopEpoch != null && stopEpoch > startEpoch &&
+                        stopEpoch >= minEpoch && startEpoch <= maxEpoch
+                    ) {
                         var title: String? = null
                         var desc: String? = null
                         var category: String? = null
                         var iconUrl: String? = null
 
-                        if (!isSelfClosing) {
-                            val body = xmlContent.substring(tagClose + 1, end)
-
-                            val tStart = body.indexOf("<title", 0)
-                            if (tStart != -1) {
-                                val tClose = body.indexOf('>', tStart)
-                                val tEnd = if (tClose != -1) body.indexOf("</title>", tClose) else -1
-                                if (tEnd != -1) {
-                                    title = body.substring(tClose + 1, tEnd).decodeXml().trim()
-                                }
-                            }
-
-                            val dStart = body.indexOf("<desc", 0)
-                            if (dStart != -1) {
-                                val dClose = body.indexOf('>', dStart)
-                                val dEnd = if (dClose != -1) body.indexOf("</desc>", dClose) else -1
-                                if (dEnd != -1) {
-                                    desc = body.substring(dClose + 1, dEnd).decodeXml().trim()
-                                }
-                            }
-
-                            val cStart = body.indexOf("<category", 0)
-                            if (cStart != -1) {
-                                val cClose = body.indexOf('>', cStart)
-                                val cEnd = if (cClose != -1) body.indexOf("</category>", cClose) else -1
-                                if (cEnd != -1) {
-                                    category = body.substring(cClose + 1, cEnd).decodeXml().trim()
-                                }
-                            }
-
+                        if (body.isNotEmpty()) {
+                            title = extractTagText(body, "<title", "</title>")
+                            desc = extractTagText(body, "<desc", "</desc>")
+                            category = extractTagText(body, "<category", "</category>")
                             val iStart = body.indexOf("<icon", 0)
                             if (iStart != -1) {
                                 val iClose = body.indexOf('>', iStart)
                                 if (iClose != -1) {
-                                    val iHeader = body.substring(iStart, iClose)
-                                    iconUrl = extractAttribute(iHeader, "src")
+                                    iconUrl = extractAttribute(body.substring(iStart, iClose), "src")
                                 }
                             }
                         }
 
                         if (!title.isNullOrBlank()) {
-                            val program = EpgProgram(
-                                id = "$channelId:$startEpoch",
-                                channelId = channelId,
-                                title = title,
-                                description = desc,
-                                startEpochMs = startEpoch,
-                                endEpochMs = stopEpoch,
-                                category = category,
-                                iconUrl = iconUrl,
-                            )
-                            programsMap.getOrPut(channelId) { mutableListOf() }.add(program)
-                            totalParsed++
+                            val list = programsMap.getOrPut(channelId) { mutableListOf() }
+                            if (list.size < maxProgramsPerChannel * 2) {
+                                list.add(
+                                    EpgProgram(
+                                        id = "$channelId:$startEpoch",
+                                        channelId = channelId,
+                                        title = title,
+                                        description = desc,
+                                        startEpochMs = startEpoch,
+                                        endEpochMs = stopEpoch,
+                                        category = category,
+                                        iconUrl = iconUrl
+                                    )
+                                )
+                                totalParsed++
+                            }
                         }
                     }
                 }
             }
-
-            cursor = if (isSelfClosing) end else end + 12
         }
 
+        var retainedCount = 0
         val sortedPrograms = programsMap.mapValues { (_, list) ->
-            list.sortedBy { it.startEpochMs }
+            val sorted = list.sortedBy { it.startEpochMs }.take(maxProgramsPerChannel)
+            retainedCount += sorted.size
+            sorted
         }
 
         return XmlTvParseResult(
             channels = channels,
             programsByChannelId = sortedPrograms,
-            totalProgramsParsed = totalParsed,
+            totalProgramsParsed = if (retainedCount > 0) retainedCount else totalParsed,
         )
+    }
+
+    private fun findTagStart(buf: StringBuilder, tagPrefix: String): Int {
+        var from = 0
+        val plen = tagPrefix.length
+        while (from <= buf.length - plen) {
+            val idx = buf.indexOf(tagPrefix, from)
+            if (idx == -1) return -1
+            val afterIdx = idx + plen
+            if (afterIdx >= buf.length) {
+                // Pode estar cortado na borda do chunk; trate como candidato para carregar mais bytes
+                return idx
+            }
+            val nextCh = buf[afterIdx]
+            if (nextCh == ' ' || nextCh == '>' || nextCh == '/' || nextCh == '\t' || nextCh == '\n' || nextCh == '\r') {
+                return idx
+            }
+            from = idx + 1
+        }
+        return -1
+    }
+
+    private fun extractTagText(body: String, openPrefix: String, closeTag: String): String? {
+        val start = body.indexOf(openPrefix, 0)
+        if (start == -1) return null
+        val close = body.indexOf('>', start)
+        if (close == -1) return null
+        val end = body.indexOf(closeTag, close + 1)
+        if (end == -1) return null
+        return body.substring(close + 1, end).decodeXml().trim()
     }
 
     fun extractAttribute(header: String, attrName: String): String? {

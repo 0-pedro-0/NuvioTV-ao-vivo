@@ -117,8 +117,15 @@ fun TvChannelListItem(
             ) {
                 val logoUrl = channel.displayLogo
                 if (!logoUrl.isNullOrBlank()) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val logoRequest = remember(logoUrl, context) {
+                        coil3.request.ImageRequest.Builder(context)
+                            .data(logoUrl)
+                            .size(120, 84)
+                            .build()
+                    }
                     AsyncImage(
-                        model = logoUrl,
+                        model = logoRequest,
                         contentDescription = channel.name,
                         modifier = Modifier
                             .fillMaxSize()

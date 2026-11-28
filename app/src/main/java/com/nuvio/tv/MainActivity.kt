@@ -117,6 +117,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.metrics.performance.JankStats
+import androidx.compose.material.icons.rounded.Extension
 import androidx.metrics.performance.PerformanceMetricsState
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -790,30 +791,11 @@ open class MainActivity : ComponentActivity() {
                         )
                     } else {
 
-                    val layoutChosen = mainUiPrefs.hasChosenLayout
-                    val prefsLoading = layoutChosen == null || !mainUiPrefs.experienceModeLoaded || installedAddons == null
+                    val layoutChosen = true
+                    val prefsLoading = installedAddons == null
                     if (!prefsLoading) {
-                    val effectiveExperienceMode = mainUiPrefs.experienceMode
-                        ?: if (layoutChosen) ExperienceMode.ADVANCED else null
-                    val needsExperienceSelection = effectiveExperienceMode == null
-                    val needsEssentialAddonSetup =
-                        effectiveExperienceMode == ExperienceMode.ESSENTIAL &&
-                            installedAddons.orEmpty().isEmpty() &&
-                            !mainUiPrefs.addonSetupSkipped
+                    val needsEssentialAddonSetup = false
                     val pendingDeepLink by pendingDeepLinkUrl.collectAsState()
-
-                    LaunchedEffect(pendingDeepLink) {
-                        val url = pendingDeepLink ?: return@LaunchedEffect
-                        val deepLink = DeepLinkParser.parse(url)
-                        if (deepLink is AppDeepLink.AddonInstall && (needsEssentialAddonSetup || !layoutChosen)) {
-                            Toast.makeText(context, context.getString(R.string.addon_installing), Toast.LENGTH_SHORT).show()
-                            val installResult = deepLinkHandler.installAddon(deepLink.manifestUrl)
-                            if (pendingDeepLinkUrl.value == url) {
-                                pendingDeepLinkUrl.value = null
-                            }
-                            Toast.makeText(context, installResult.message, Toast.LENGTH_LONG).show()
-                        }
-                    }
 
                     if (needsEssentialAddonSetup) {
                         startupDestination = StartupDestination.Setup
@@ -827,15 +809,10 @@ open class MainActivity : ComponentActivity() {
                     } else {
                     val sidebarCollapsed = mainUiPrefs.sidebarCollapsed
                     val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled
-                    val modernSidebarBlurEnabled =
-                        mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                    val modernSidebarBlurEnabled = false
                     val hideBuiltInHeadersForFloatingPill = modernSidebarEnabled && !sidebarCollapsed
 
-                    val startDestination = when {
-                        needsExperienceSelection -> Screen.ExperienceModeSelection.route
-                        layoutChosen -> Screen.Home.route
-                        else -> Screen.LayoutSelection.route
-                    }
+                    val startDestination = Screen.TvChannels.route
                     val navController = rememberNavController()
                     var optimisticRoute by remember { mutableStateOf<String?>(null) }
                     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -847,130 +824,9 @@ open class MainActivity : ComponentActivity() {
                         optimisticRoute = null
                     }
 
-                    // Auto-play next episode for EXTERNAL players: the tracker resolves the
-                    // next episode and we navigate into the same Screen.Stream auto-play route
-                    // the internal onPlaybackEnded path uses. Collected from the root composable
-                    // so it survives StreamScreen's self-pop and a process kill (metadata is
-                    // recovered from disk and the event replayed).
-                    LaunchedEffect(navController) {
-                        externalPlaybackTracker.autoPlayNext.collect { next ->
-                            if (!externalPlaybackTracker.claimAutoPlayNextNavigation(next)) {
-                                return@collect
-                            }
-                            Log.d(
-                                "MainActivity",
-                                "autoPlayNext received: S${next.nextSeason}E${next.nextEpisode} " +
-                                    "videoId=${next.nextVideoId}; navigating to Stream"
-                            )
-                            navController.navigate(
-                                Screen.Stream.createRoute(
-                                    videoId = next.nextVideoId,
-                                    contentType = next.contentType,
-                                    title = next.contentName,
-                                    poster = next.poster,
-                                    backdrop = next.backdrop,
-                                    logo = next.logo,
-                                    season = next.nextSeason,
-                                    episode = next.nextEpisode,
-                                    year = next.year,
-                                    contentId = next.contentId,
-                                    contentName = next.contentName,
-                                    returnToDetailOnBack = next.contentType.equals("series", ignoreCase = true),
-                                    profileId = next.profileId
-                                )
-                            ) {
-                                // Replace any lingering Stream screen (e.g. the previous
-                                // episode's, restored from the backstack after a process restart).
-                                popUpTo(Screen.Stream.route) { inclusive = true }
-                                launchSingleTop = true
-                            }
-                        }
-                    }
-
-                    // Navigate to content when launched from the Continue Watching channel row.
-                    LaunchedEffect(navController) {
-                        if (launchContentId != null && launchContentType != null && layoutChosen) {
-                            if (launchMode == "stream" && launchVideoId != null && launchName != null) {
-                                navController.navigate(
-                                    Screen.Stream.createRoute(
-                                        videoId = launchVideoId,
-                                        contentType = launchContentType,
-                                        title = launchName,
-                                        poster = launchPoster,
-                                        backdrop = launchBackdrop,
-                                        logo = launchLogo,
-                                        season = launchSeason,
-                                        episode = launchEpisode,
-                                        episodeName = launchEpisodeTitle,
-                                        contentId = launchContentId,
-                                        contentName = launchName,
-                                        returnToDetailOnBack = launchContentType.equals("series", ignoreCase = true),
-                                        returnToHomeOnBack = true
-                                    )
-                                )
-                            } else {
-                                navController.navigate(
-                                    Screen.Detail.createRoute(
-                                        itemId = launchContentId,
-                                        itemType = launchContentType
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    val pendingLaunch by pendingLaunchIntent.collectAsState()
-                    LaunchedEffect(navController, layoutChosen, pendingLaunch) {
-                        val intent = pendingLaunch ?: return@LaunchedEffect
-                        if (!layoutChosen) return@LaunchedEffect
-                        pendingLaunchIntent.value = null
-                        val contentId = intent.getStringExtra("contentId") ?: return@LaunchedEffect
-                        val contentType = intent.getStringExtra("contentType") ?: return@LaunchedEffect
-                        val videoId = intent.getStringExtra("videoId")
-                        val name = intent.getStringExtra("name")
-                        if (videoId != null && name != null) {
-                            navController.navigate(
-                                Screen.Stream.createRoute(
-                                    videoId = videoId,
-                                    contentType = contentType,
-                                    title = name,
-                                    poster = intent.getStringExtra("poster"),
-                                    backdrop = intent.getStringExtra("backdrop"),
-                                    logo = intent.getStringExtra("logo"),
-                                    season = intent.getIntExtra("season", -1).takeIf { it >= 0 },
-                                    episode = intent.getIntExtra("episode", -1).takeIf { it >= 0 },
-                                    episodeName = intent.getStringExtra("episodeTitle"),
-                                    contentId = contentId,
-                                    contentName = name,
-                                    returnToDetailOnBack = contentType.equals("series", ignoreCase = true),
-                                    returnToHomeOnBack = true
-                                )
-                            )
-                        } else {
-                            navController.navigate(
-                                Screen.Detail.createRoute(
-                                    itemId = contentId,
-                                    itemType = contentType
-                                )
-                            )
-                        }
-                    }
-
-                    LaunchedEffect(navController, layoutChosen, pendingDeepLink) {
+                    LaunchedEffect(navController, pendingDeepLink) {
                         val url = pendingDeepLink ?: return@LaunchedEffect
-                        if (!layoutChosen) return@LaunchedEffect
                         when (val deepLink = DeepLinkParser.parse(url)) {
-                            is AppDeepLink.Meta -> {
-                                pendingDeepLinkUrl.value = null
-                                navController.navigate(
-                                    Screen.Detail.createRoute(
-                                        itemId = deepLink.id,
-                                        itemType = deepLink.type
-                                    )
-                                ) {
-                                    launchSingleTop = true
-                                }
-                            }
                             is AppDeepLink.AddonInstall -> {
                                 navController.navigate(Screen.AddonManager.route) {
                                     launchSingleTop = true
@@ -982,7 +838,7 @@ open class MainActivity : ComponentActivity() {
                                 }
                                 Toast.makeText(context, installResult.message, Toast.LENGTH_LONG).show()
                             }
-                            null -> {
+                            else -> {
                                 pendingDeepLinkUrl.value = null
                             }
                         }
@@ -996,63 +852,23 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    LaunchedEffect(discoverLocation, currentRoute) {
-                        if (discoverLocation == null) return@LaunchedEffect
-                        val onDiscoverRoute = currentRoute == Screen.Discover.route ||
-                            currentRoute?.startsWith("${Screen.Discover.route}/") == true
-                        if (discoverLocation == DiscoverLocation.OFF && onDiscoverRoute) {
-                            navController.navigate(Screen.Home.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = false }
-                                launchSingleTop = true
-                            }
-                        }
+                    val rootRoutes = remember {
+                        setOf(
+                            Screen.TvChannels.route,
+                            Screen.AddonManager.route,
+                            Screen.Settings.route
+                        )
                     }
 
-                    val rootRoutes = remember(discoverLocation) {
-                        buildSet {
-                            add(Screen.Home.route)
-                            add(Screen.TvChannels.route)
-                            add(Screen.Search.route)
-                            add(Screen.Library.route)
-                            add(Screen.Settings.route)
-                            if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
-                                add(Screen.Discover.route)
-                            }
-                        }
-                    }
-
-                    val strNavHome = stringResource(R.string.nav_home)
-                    val strNavDiscover = stringResource(R.string.nav_discover)
                     val strNavTvChannels = stringResource(R.string.nav_tv_channels)
-                    val strNavSearch = stringResource(R.string.nav_search)
-                    val strNavLibrary = stringResource(R.string.nav_library)
+                    val strNavAddons = stringResource(R.string.addon_title)
                     val strNavSettings = stringResource(R.string.nav_settings)
                     val drawerItems = remember(
-                        strNavHome,
-                        strNavDiscover,
                         strNavTvChannels,
-                        strNavSearch,
-                        strNavLibrary,
-                        strNavSettings,
-                        discoverLocation
+                        strNavAddons,
+                        strNavSettings
                     ) {
                         buildList {
-                            add(
-                                DrawerItem(
-                                    route = Screen.Home.route,
-                                    label = strNavHome,
-                                    icon = Icons.Default.Home
-                                )
-                            )
-                            if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
-                                add(
-                                    DrawerItem(
-                                        route = Screen.Discover.route,
-                                        label = strNavDiscover,
-                                        icon = Icons.Default.Explore
-                                    )
-                                )
-                            }
                             add(
                                 DrawerItem(
                                     route = Screen.TvChannels.route,
@@ -1063,16 +879,9 @@ open class MainActivity : ComponentActivity() {
                             )
                             add(
                                 DrawerItem(
-                                    route = Screen.Search.route,
-                                    label = strNavSearch,
-                                    iconRes = R.raw.sidebar_search
-                                )
-                            )
-                            add(
-                                DrawerItem(
-                                    route = Screen.Library.route,
-                                    label = strNavLibrary,
-                                    iconRes = R.raw.sidebar_library
+                                    route = Screen.AddonManager.route,
+                                    label = strNavAddons,
+                                    icon = androidx.compose.material.icons.Icons.Rounded.Extension
                                 )
                             )
                             add(
@@ -1252,18 +1061,10 @@ open class MainActivity : ComponentActivity() {
         super.onResume()
         if (::jankStats.isInitialized) jankStats.isTrackingEnabled = true
         memberAccessRepository.refreshIfStale()
+        isFirstResumeAfterCreate = false
         lifecycleScope.launch {
             deviceSessionRegistration.requestForegroundRegistration()
             startupSyncService.requestForegroundSync()
-        }
-        lifecycleScope.launch {
-            val refreshIntent = if (isFirstResumeAfterCreate) {
-                isFirstResumeAfterCreate = false
-                TrackingRefreshIntent.INVALIDATED
-            } else {
-                TrackingRefreshIntent.AUTOMATIC
-            }
-            trackingProgressRefreshCoordinator.refreshConnected(refreshIntent)
         }
     }
 
@@ -1320,23 +1121,13 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() {
-        // Returning from an external player: raise the auto-next loader before the player's
-        // result is dispatched and before the window repaints, so the transition shows the
-        // loader instantly with no episode-list flash. No-op unless a series episode is being
-        // tracked; onActivityResult keeps it for a completion or dismisses it otherwise.
-        externalPlaybackTracker.raiseAutoNextOverlayOnReturn()
         super.onStart()
         startupSyncService.startPeriodicSurfacePulls()
-        androidTvChannelSyncService.onForegroundChanged(true)
     }
 
     override fun onStop() {
-        externalPlaybackTracker.onExternalPlayerCoveredApp()
         super.onStop()
         startupSyncService.stopPeriodicSurfacePulls()
-        // App going to background (e.g. user returning to the launcher): reconcile the
-        // Continue Watching channel once so Projectivy repaints it with fresh progress.
-        androidTvChannelSyncService.onForegroundChanged(false)
     }
 
     override fun onDestroy() {
