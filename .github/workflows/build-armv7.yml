@@ -22,14 +22,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
 
-      - name: Prepare local properties
+      - name: Prepare local properties and gradlew
         run: |
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
           touch local.properties
           touch local.dev.properties
 
