@@ -277,6 +277,7 @@ fun TvChannelPreviewPanel(
                     .align(Alignment.BottomStart)
                     .padding(8.dp)
             ) {
+                val activePlayingName = playingChannel?.name
                 val activeQuality = playingChannel?.variants?.getOrNull(selectedVariantIndex)?.qualityLabel
                 Row(
                     modifier = Modifier
@@ -294,10 +295,10 @@ fun TvChannelPreviewPanel(
                             .background(Color(0xFF34D399))
                     )
                     Text(
-                        text = if (!activeQuality.isNullOrBlank() && activeQuality != "Padrão") {
-                            "${playingChannel.name} • $activeQuality"
+                        text = if (!activePlayingName.isNullOrBlank() && !activeQuality.isNullOrBlank() && activeQuality != "Padrão") {
+                            "$activePlayingName • $activeQuality"
                         } else {
-                            playingChannel?.name ?: stringResource(R.string.tv_channels_live_badge)
+                            activePlayingName ?: stringResource(R.string.tv_channels_live_badge)
                         },
                         color = Color.White,
                         fontSize = 10.sp,
