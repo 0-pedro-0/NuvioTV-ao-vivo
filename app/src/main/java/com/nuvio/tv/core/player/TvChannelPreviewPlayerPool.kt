@@ -90,20 +90,21 @@ class TvChannelPreviewPlayerPool @Inject constructor(
     }
 
     private fun createPlayer(): ExoPlayer {
-        // Otimizado para Xiaomi Mi TV Stick 4K (Amlogic S905Y4 / 2GB RAM):
-        // - Início rápido (1.2s) com teto estrito de 24 MB em RAM para evitar GC/OOM em streams FHD/4K
+        // Buffer reforçado para IPTV estável na Xiaomi Mi TV Stick 4K (Amlogic S905Y4 / 2GB RAM):
+        // - Margem de 25s a 45s para absorver oscilações de rota IPTV sem travamentos
+        // - Teto de segurança de 56 MB em RAM para evitar OOM em streams FHD/4K
         // - Prioridade total aos decodificadores de hardware (MediaCodec VPU) com fallback para extensões
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
-                /* minBufferMs = */ 6_000,
-                /* maxBufferMs = */ 20_000,
-                /* bufferForPlaybackMs = */ 1_200,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500
+                /* minBufferMs = */ 25_000,
+                /* maxBufferMs = */ 45_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 5_000
             )
-            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setTargetBufferBytes(56 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(0, false)
+            .setBackBuffer(5_000, false)
             .build()
 
         val renderersFactory = DefaultRenderersFactory(context)

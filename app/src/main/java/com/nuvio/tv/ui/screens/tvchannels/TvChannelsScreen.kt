@@ -2,32 +2,11 @@
 
 package com.nuvio.tv.ui.screens.tvchannels
 
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.util.Log
 import android.view.KeyEvent
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +31,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -63,18 +41,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,21 +59,16 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.BorderStroke
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -111,7 +81,7 @@ import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.AdultChannelDetector
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.TvChannelItem
-import com.nuvio.tv.domain.model.playableTvUrl
+import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.screens.tvchannels.components.TvAddonsSelectionDialog
 import com.nuvio.tv.ui.screens.tvchannels.components.TvChannelFullscreenHud
@@ -120,6 +90,12 @@ import com.nuvio.tv.ui.screens.tvchannels.components.TvChannelPreviewPanel
 import com.nuvio.tv.ui.screens.tvchannels.components.TvChannelScheduleDialog
 import com.nuvio.tv.ui.screens.tvchannels.components.TvEpgGridGuide
 import com.nuvio.tv.ui.theme.NuvioTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val DarkCinemaBg = Color(0xFF0B0D14)
+private val TopControlBg = Color(0xFF141926)
+private val AccentCyan = Color(0xFF38BDF8)
 
 @Composable
 fun TvChannelsScreen(
@@ -129,25 +105,33 @@ fun TvChannelsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-    val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
+
+    // Relógio leve de 30s para manter barras de progresso e minutos restantes do EPG atualizados
+    var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowEpochMs = System.currentTimeMillis()
+        }
+    }
 
     // Estado do modo de visualização: Grade EPG vs Lista Split-Screen
     var isEpgGridMode by rememberSaveable { mutableStateOf(false) }
 
-    // Estado da barra de busca de canais
+    // Estado da barra de busca compacta (sem busca por voz)
     var searchQuery by rememberSaveable { mutableStateOf(state.searchQuery) }
-    var isSearchFocused by remember { mutableStateOf(false) }
+    var isEditingSearch by rememberSaveable { mutableStateOf(false) }
+    var hasFocusedSearchField by remember { mutableStateOf(false) }
+    var isSearchBoxFocused by remember { mutableStateOf(false) }
 
-    // FocusRequesters para navegação D-pad fluida entre Top Bar, Busca, Categorias e Lista
-    val gradeEpgFocusRequester = remember { FocusRequester() }
-    val addonsFocusRequester = remember { FocusRequester() }
-    val refreshFocusRequester = remember { FocusRequester() }
-    val voiceButtonFocusRequester = remember { FocusRequester() }
+    // FocusRequesters para navegação D-pad fluida
     val searchInputFocusRequester = remember { FocusRequester() }
     val activeSearchInputFocusRequester = remember { FocusRequester() }
     val clearSearchFocusRequester = remember { FocusRequester() }
+    val gradeEpgFocusRequester = remember { FocusRequester() }
+    val addonsFocusRequester = remember { FocusRequester() }
+    val refreshFocusRequester = remember { FocusRequester() }
     val categoriesContainerFocusRequester = remember { FocusRequester() }
     val channelListContainerFocusRequester = remember { FocusRequester() }
     val channelFocusRequesters = remember { mutableMapOf<Int, FocusRequester>() }
@@ -158,19 +142,12 @@ fun TvChannelsScreen(
     var lastFocusedCategoryIndex by rememberSaveable { mutableIntStateOf(0) }
     var lastFocusedChannelIndex by rememberSaveable { mutableIntStateOf(0) }
 
-    // Estado da Busca por Digitação: só ativa modo de digitação/teclado ao clicar em cima
-    var isEditingSearch by rememberSaveable { mutableStateOf(false) }
-    var hasFocusedSearchField by remember { mutableStateOf(false) }
-    var isSearchBoxFocused by remember { mutableStateOf(false) }
-
-    // Intercepta botão Voltar do controle quando em modo de edição de busca
     BackHandler(enabled = isEditingSearch) {
         keyboardController?.hide()
         isEditingSearch = false
         runCatching { searchInputFocusRequester.requestFocus() }
     }
 
-    // Intercepta botão Voltar do controle na Grade EPG para voltar à tela de canais
     BackHandler(enabled = isEpgGridMode) {
         isEpgGridMode = false
         coroutineScope.launch {
@@ -191,139 +168,12 @@ fun TvChannelsScreen(
                     activeSearchInputFocusRequester.requestFocus()
                     keyboardController?.show()
                     break
-                } catch (e: Exception) {
-                    kotlinx.coroutines.delay(20L)
+                } catch (_: Exception) {
+                    delay(20L)
                 }
             }
         } else {
             hasFocusedSearchField = false
-        }
-    }
-
-    // Estado da Busca por Voz
-    var isVoiceListening by remember { mutableStateOf(false) }
-    var voiceRmsLevel by remember { mutableFloatStateOf(0f) }
-    var isVoiceButtonFocused by remember { mutableStateOf(false) }
-
-    val isVoiceSearchAvailable = remember(context) { SpeechRecognizer.isRecognitionAvailable(context) }
-    val speechRecognizer = remember(context, isVoiceSearchAvailable) {
-        if (isVoiceSearchAvailable) {
-            runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
-        } else null
-    }
-
-    val buildRecognizeIntent = remember {
-        {
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-            }
-        }
-    }
-
-    val onVoiceRecognized = rememberUpdatedState { query: String ->
-        if (query.isNotBlank()) {
-            searchQuery = query
-            viewModel.setSearchQuery(query)
-            Toast.makeText(context, "Buscando: $query", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(context, "Nenhuma fala detectada", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val requestAudioPermission = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            isVoiceListening = true
-            runCatching {
-                speechRecognizer?.cancel()
-                speechRecognizer?.startListening(buildRecognizeIntent())
-            }.onFailure {
-                isVoiceListening = false
-                Toast.makeText(context, "Busca por voz indisponível", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            Toast.makeText(context, "Permissão de microfone necessária", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    DisposableEffect(speechRecognizer) {
-        val listener = object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = Unit
-            override fun onBeginningOfSpeech() = Unit
-            override fun onRmsChanged(rmsdB: Float) {
-                voiceRmsLevel = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-            }
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-            override fun onEndOfSpeech() = Unit
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-
-            override fun onError(error: Int) {
-                isVoiceListening = false
-                voiceRmsLevel = 0f
-                Log.w("TvChannelsScreen", "Voice recognition error: $error")
-                when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH,
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        Toast.makeText(context, "Nenhuma fala reconhecida", Toast.LENGTH_SHORT).show()
-                    }
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                        Toast.makeText(context, "Permissão de microfone necessária", Toast.LENGTH_SHORT).show()
-                    }
-                    else -> Unit
-                }
-            }
-
-            override fun onResults(results: Bundle?) {
-                isVoiceListening = false
-                voiceRmsLevel = 0f
-                val recognized = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    .orEmpty()
-                    .trim()
-                onVoiceRecognized.value(recognized)
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) = Unit
-        }
-
-        speechRecognizer?.setRecognitionListener(listener)
-        onDispose {
-            speechRecognizer?.setRecognitionListener(null)
-            speechRecognizer?.destroy()
-        }
-    }
-
-    val launchVoiceSearch: () -> Unit = {
-        if (!isVoiceSearchAvailable) {
-            Toast.makeText(context, "Reconhecimento de voz indisponível neste dispositivo", Toast.LENGTH_SHORT).show()
-        } else {
-            val hasPermission = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-
-            if (hasPermission) {
-                if (isVoiceListening) {
-                    speechRecognizer?.stopListening()
-                    isVoiceListening = false
-                } else {
-                    isVoiceListening = true
-                    runCatching {
-                        speechRecognizer?.cancel()
-                        speechRecognizer?.startListening(buildRecognizeIntent())
-                    }.onFailure {
-                        isVoiceListening = false
-                        Toast.makeText(context, "Falha ao iniciar reconhecimento de voz", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            } else {
-                requestAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
-            }
         }
     }
 
@@ -342,7 +192,7 @@ fun TvChannelsScreen(
         }
 
         TvChannelFullscreenHud(
-            channel = state.previewChannel,
+            channel = state.playingChannel ?: state.previewChannel,
             streams = state.previewStreams,
             selectedStreamIndex = state.selectedStreamIndex,
             playerPool = viewModel.playerPool,
@@ -361,11 +211,11 @@ fun TvChannelsScreen(
         return
     }
 
-    // 2. Modo Grade EPG Completa (TV Guide com Régua de Horários)
+    // 2. Modo Grade EPG Completa
     if (isEpgGridMode) {
         TvEpgGridGuide(
             channels = state.filteredChannels,
-            selectedChannel = state.previewChannel,
+            selectedChannel = state.playingChannel ?: state.previewChannel,
             onSelectChannel = { ch, fullscreen ->
                 viewModel.onChannelClicked(ch, openFullscreen = fullscreen)
             },
@@ -394,7 +244,7 @@ fun TvChannelsScreen(
     val selectedCategoryIndex = remember(categories, state.selectedCategory) {
         val idx = categories.indexOfFirst { cat ->
             val isAll = cat == allLabel || cat.equals("todos", ignoreCase = true) || cat.equals("all", ignoreCase = true)
-            val isFavCat = cat == favoritesLabel || cat.equals("favoritos", ignoreCase = true) || cat.equals("favorites", ignoreCase = true) || cat.equals(favoritesLabel, ignoreCase = true)
+            val isFavCat = cat == favoritesLabel || cat.equals("favoritos", ignoreCase = true) || cat.equals("favorites", ignoreCase = true)
             when {
                 isAll -> state.selectedCategory.isBlank()
                 isFavCat -> state.selectedCategory.equals("favoritos", ignoreCase = true) || state.selectedCategory.equals("favorites", ignoreCase = true) || state.selectedCategory.equals(favoritesLabel, ignoreCase = true)
@@ -406,12 +256,6 @@ fun TvChannelsScreen(
 
     val categoryFocusRequesters = remember(categories.size) {
         List(categories.size) { FocusRequester() }
-    }
-
-    val focusCategory: (Int) -> Unit = remember(categoriesContainerFocusRequester) {
-        { _ ->
-            runCatching { categoriesContainerFocusRequester.requestFocus() }
-        }
     }
 
     val focusChannelList: () -> Unit = remember(channelListContainerFocusRequester) {
@@ -426,137 +270,319 @@ fun TvChannelsScreen(
         runCatching { listState.scrollToItem(0) }
     }
 
-    // 3. Tela Principal Split-Screen (Lista à esquerda, Preview à direita)
+    // 3. Tela Principal Dark Cinema (Topo unificado em 1 linha + Categorias slim + Split-Screen amplo)
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(NuvioTheme.colors.Background)
-            .padding(horizontal = 24.dp, vertical = 12.dp)
+            .background(DarkCinemaBg)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Linha 1: Barra Superior (Título, Badge Ao Vivo, Botões de Ação)
+            // LINHA 1 UNIFICADA: Logo Nuvio TV V1 + Busca Compacta + Grade EPG + Addons + Atualizar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Título e Badges
+                // Marca Nuvio TV + contador discreto
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.tv_channels_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                    BrandWordmark(
+                        modifier = Modifier.height(26.dp),
+                        contentDescription = stringResource(R.string.app_name),
+                        drawableOverride = R.drawable.app_logo_wordmark
                     )
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFE50914))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tv_channels_live_badge),
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
                     if (state.totalChannelsCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(Color.White.copy(alpha = 0.14f))
+                        )
                         Text(
-                            text = "(${stringResource(R.string.settings_tv_channels_channels_count, state.filteredChannelsCount)})",
+                            text = stringResource(R.string.settings_tv_channels_channels_count, state.filteredChannelsCount),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.5f)
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.5.sp
                         )
                     }
                 }
 
-                // Botões de Ação Superiores: Grade EPG, Addons, Atualizar
+                // Controles compactos integrados na mesma linha (sem microfone/voz)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Botão Alternar para Grade EPG / Modo Lista
+                    if (!isEditingSearch) {
+                        Surface(
+                            onClick = { isEditingSearch = true },
+                            modifier = Modifier
+                                .width(205.dp)
+                                .height(36.dp)
+                                .focusRequester(searchInputFocusRequester)
+                                .focusProperties {
+                                    right = if (searchQuery.isNotEmpty()) clearSearchFocusRequester else gradeEpgFocusRequester
+                                    down = categoriesContainerFocusRequester
+                                }
+                                .onFocusChanged { isSearchBoxFocused = it.isFocused }
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                        when (keyEvent.nativeKeyEvent.keyCode) {
+                                            KeyEvent.KEYCODE_DPAD_CENTER,
+                                            KeyEvent.KEYCODE_ENTER,
+                                            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                                                isEditingSearch = true
+                                                true
+                                            }
+                                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                                runCatching { categoriesContainerFocusRequester.requestFocus() }
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    } else false
+                                },
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = TopControlBg,
+                                focusedContainerColor = Color(0xFF1C2538)
+                            ),
+                            border = ClickableSurfaceDefaults.border(
+                                border = Border(
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (searchQuery.isNotEmpty()) AccentCyan.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.10f)
+                                    ),
+                                    shape = RoundedCornerShape(8.dp)
+                                ),
+                                focusedBorder = Border(
+                                    border = BorderStroke(1.8.dp, AccentCyan),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = if (isSearchBoxFocused || searchQuery.isNotEmpty()) AccentCyan else Color(0xFF94A3B8),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (searchQuery.isNotEmpty()) searchQuery else stringResource(R.string.tv_channels_search_hint),
+                                    color = if (searchQuery.isNotEmpty()) Color.White else Color(0xFF94A3B8),
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { newQuery ->
+                                searchQuery = newQuery
+                                viewModel.setSearchQuery(newQuery)
+                            },
+                            modifier = Modifier
+                                .width(240.dp)
+                                .focusRequester(activeSearchInputFocusRequester)
+                                .focusProperties {
+                                    right = if (searchQuery.isNotEmpty()) clearSearchFocusRequester else gradeEpgFocusRequester
+                                    down = categoriesContainerFocusRequester
+                                }
+                                .onFocusChanged { focusState ->
+                                    if (focusState.isFocused) {
+                                        hasFocusedSearchField = true
+                                    } else if (hasFocusedSearchField && isEditingSearch) {
+                                        isEditingSearch = false
+                                        keyboardController?.hide()
+                                    }
+                                }
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                        when (keyEvent.nativeKeyEvent.keyCode) {
+                                            KeyEvent.KEYCODE_ENTER,
+                                            KeyEvent.KEYCODE_NUMPAD_ENTER,
+                                            KeyEvent.KEYCODE_BACK -> {
+                                                keyboardController?.hide()
+                                                isEditingSearch = false
+                                                runCatching { searchInputFocusRequester.requestFocus() }
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                                keyboardController?.hide()
+                                                isEditingSearch = false
+                                                runCatching { categoriesContainerFocusRequester.requestFocus() }
+                                                return@onPreviewKeyEvent true
+                                            }
+                                        }
+                                    }
+                                    false
+                                },
+                            keyboardOptions = KeyboardOptions.Default.copy(
+                                imeAction = ImeAction.Search,
+                                autoCorrectEnabled = false
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboardController?.hide()
+                                    isEditingSearch = false
+                                    runCatching { searchInputFocusRequester.requestFocus() }
+                                }
+                            ),
+                            singleLine = true,
+                            shape = RoundedCornerShape(8.dp),
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.tv_channels_search_hint),
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.5.sp
+                                )
+                            },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = TopControlBg,
+                                unfocusedContainerColor = TopControlBg,
+                                focusedIndicatorColor = AccentCyan,
+                                unfocusedIndicatorColor = Color.White.copy(alpha = 0.14f),
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = AccentCyan
+                            )
+                        )
+                    }
+
+                    if (searchQuery.isNotEmpty()) {
+                        var isClearFocused by remember { mutableStateOf(false) }
+                        IconButton(
+                            onClick = {
+                                searchQuery = ""
+                                viewModel.setSearchQuery("")
+                                isEditingSearch = false
+                                runCatching { searchInputFocusRequester.requestFocus() }
+                            },
+                            modifier = Modifier
+                                .focusRequester(clearSearchFocusRequester)
+                                .focusProperties {
+                                    left = if (isEditingSearch) activeSearchInputFocusRequester else searchInputFocusRequester
+                                    right = gradeEpgFocusRequester
+                                    down = categoriesContainerFocusRequester
+                                }
+                                .onFocusChanged { isClearFocused = it.isFocused }
+                                .size(36.dp)
+                                .border(
+                                    width = if (isClearFocused) 1.8.dp else 1.dp,
+                                    color = if (isClearFocused) AccentCyan else Color.White.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .background(TopControlBg, RoundedCornerShape(8.dp))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Limpar busca",
+                                tint = if (isClearFocused) Color.White else Color(0xFF94A3B8),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    // Botão Grade EPG
                     Button(
                         onClick = { isEpgGridMode = !isEpgGridMode },
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                         modifier = Modifier
+                            .height(36.dp)
                             .focusRequester(gradeEpgFocusRequester)
                             .focusProperties {
-                                down = searchInputFocusRequester
+                                left = if (searchQuery.isNotEmpty()) clearSearchFocusRequester else searchInputFocusRequester
+                                right = addonsFocusRequester
+                                down = categoriesContainerFocusRequester
                             }
                             .onPreviewKeyEvent { keyEvent ->
                                 if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
                                     keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                                 ) {
-                                    runCatching { searchInputFocusRequester.requestFocus() }
+                                    runCatching { categoriesContainerFocusRequester.requestFocus() }
                                     return@onPreviewKeyEvent true
                                 }
                                 false
                             },
                         shape = ButtonDefaults.shape(shape = RoundedCornerShape(8.dp)),
                         colors = ButtonDefaults.colors(
-                            containerColor = if (isEpgGridMode) NuvioTheme.colors.Secondary else Color.White.copy(alpha = 0.10f),
+                            containerColor = TopControlBg,
+                            contentColor = Color(0xFFE2E8F0),
                             focusedContainerColor = Color.White,
                             focusedContentColor = Color.Black
                         )
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = if (isEpgGridMode) Icons.Rounded.ViewList else Icons.Rounded.GridView,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = if (isEpgGridMode) stringResource(R.string.tv_channels_mode_list) else stringResource(R.string.tv_channels_mode_epg),
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
 
-                    // Botão de Addons
+                    // Botão Addons
                     Button(
                         onClick = { viewModel.setAddonsDialogVisible(true) },
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                         modifier = Modifier
+                            .height(36.dp)
                             .focusRequester(addonsFocusRequester)
                             .focusProperties {
-                                down = searchInputFocusRequester
+                                left = gradeEpgFocusRequester
+                                right = refreshFocusRequester
+                                down = categoriesContainerFocusRequester
                             }
                             .onPreviewKeyEvent { keyEvent ->
                                 if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
                                     keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                                 ) {
-                                    runCatching { searchInputFocusRequester.requestFocus() }
+                                    runCatching { categoriesContainerFocusRequester.requestFocus() }
                                     return@onPreviewKeyEvent true
                                 }
                                 false
                             },
                         shape = ButtonDefaults.shape(shape = RoundedCornerShape(8.dp)),
                         colors = ButtonDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.10f),
+                            containerColor = TopControlBg,
+                            contentColor = Color(0xFFE2E8F0),
                             focusedContainerColor = Color.White,
                             focusedContentColor = Color.Black
                         )
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Extension,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = stringResource(R.string.tv_channels_addons_count, state.selectedAddonUrls.size),
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -565,23 +591,27 @@ fun TvChannelsScreen(
                     // Botão Atualizar
                     Button(
                         onClick = { viewModel.refresh() },
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
                         modifier = Modifier
+                            .height(36.dp)
                             .focusRequester(refreshFocusRequester)
                             .focusProperties {
-                                down = searchInputFocusRequester
+                                left = addonsFocusRequester
+                                down = categoriesContainerFocusRequester
                             }
                             .onPreviewKeyEvent { keyEvent ->
                                 if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
                                     keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                                 ) {
-                                    runCatching { searchInputFocusRequester.requestFocus() }
+                                    runCatching { categoriesContainerFocusRequester.requestFocus() }
                                     return@onPreviewKeyEvent true
                                 }
                                 false
                             },
                         shape = ButtonDefaults.shape(shape = RoundedCornerShape(8.dp)),
                         colors = ButtonDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.10f),
+                            containerColor = TopControlBg,
+                            contentColor = Color(0xFFE2E8F0),
                             focusedContainerColor = Color.White,
                             focusedContentColor = Color.Black
                         )
@@ -589,335 +619,23 @@ fun TvChannelsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = stringResource(R.string.tv_channels_refresh),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(7.dp))
 
-            // Linha 2: Barra de Pesquisa Padrão do App (Botão de Voz Separado do Campo de Digitação)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Botão de Busca por Voz (animado apenas quando o microfone está ativo para poupar GPU Mali-G31)
-                val themeAccent = NuvioTheme.colors.Secondary
-                Box(
-                    modifier = Modifier.size(54.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isVoiceListening) {
-                        val pulseTransition = rememberInfiniteTransition(label = "voicePulseChannels")
-                        val pulseScale by pulseTransition.animateFloat(
-                            initialValue = 1f,
-                            targetValue = 1.35f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(800, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "pulseScaleChannels"
-                        )
-                        val pulseAlpha by pulseTransition.animateFloat(
-                            initialValue = 0.5f,
-                            targetValue = 0f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(800, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "pulseAlphaChannels"
-                        )
-                        val animatedRms by animateFloatAsState(
-                            targetValue = voiceRmsLevel,
-                            animationSpec = tween(100),
-                            label = "rmsChannels"
-                        )
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            val radius = (size.minDimension / 2f) * pulseScale
-                            drawCircle(
-                                color = themeAccent.copy(alpha = pulseAlpha * 0.4f),
-                                radius = radius
-                            )
-                        }
-                        if (animatedRms > 0.01f) {
-                            Canvas(modifier = Modifier.matchParentSize()) {
-                                val rmsRadius = (size.minDimension / 2f) * (1f + animatedRms * 0.35f)
-                                drawCircle(
-                                    color = themeAccent.copy(alpha = 0.25f + animatedRms * 0.25f),
-                                    radius = rmsRadius,
-                                    style = Stroke(width = 2.5f + animatedRms * 3f)
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = launchVoiceSearch,
-                        modifier = Modifier
-                            .focusRequester(voiceButtonFocusRequester)
-                            .focusProperties {
-                                up = gradeEpgFocusRequester
-                                right = searchInputFocusRequester
-                                down = categoriesContainerFocusRequester
-                            }
-                            .onFocusChanged { isVoiceButtonFocused = it.isFocused }
-                            .size(46.dp)
-                            .border(
-                                width = if (isVoiceButtonFocused || isVoiceListening) 2.dp else 1.dp,
-                                color = if (isVoiceListening) themeAccent else if (isVoiceButtonFocused) NuvioTheme.colors.FocusRing else NuvioTheme.colors.Border,
-                                shape = RoundedCornerShape(NuvioTheme.radii.md)
-                            )
-                            .background(
-                                color = if (isVoiceListening) themeAccent.copy(alpha = 0.15f) else NuvioTheme.colors.BackgroundCard,
-                                shape = RoundedCornerShape(NuvioTheme.radii.md)
-                            )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = "Busca por Voz",
-                            tint = if (isVoiceListening) themeAccent else if (isVoiceButtonFocused) Color.White else NuvioTheme.colors.TextPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                // Campo de Pesquisa por Digitação
-                // Se NÃO estiver editando: exibe uma caixa navegável via D-pad que NÃO abre o teclado ao receber foco
-                // Abre o teclado virtual SOMENTE ao clicar (Enter / Center / Toque)
-                if (!isEditingSearch) {
-                    Surface(
-                        onClick = {
-                            isEditingSearch = true
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .focusRequester(searchInputFocusRequester)
-                            .focusProperties {
-                                up = gradeEpgFocusRequester
-                                left = voiceButtonFocusRequester
-                                right = if (searchQuery.isNotEmpty()) clearSearchFocusRequester else FocusRequester.Default
-                                down = categoriesContainerFocusRequester
-                            }
-                            .onFocusChanged { isSearchBoxFocused = it.isFocused }
-                            .onPreviewKeyEvent { keyEvent ->
-                                if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
-                                    when (keyEvent.nativeKeyEvent.keyCode) {
-                                        KeyEvent.KEYCODE_DPAD_CENTER,
-                                        KeyEvent.KEYCODE_ENTER,
-                                        KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                                            isEditingSearch = true
-                                            true
-                                        }
-                                        else -> false
-                                    }
-                                } else false
-                            },
-                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = NuvioTheme.colors.BackgroundCard,
-                            focusedContainerColor = NuvioTheme.colors.BackgroundCard
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            border = Border(
-                                border = BorderStroke(1.dp, NuvioTheme.colors.Border),
-                                shape = RoundedCornerShape(NuvioTheme.radii.md)
-                            ),
-                            focusedBorder = Border(
-                                border = BorderStroke(2.dp, NuvioTheme.colors.FocusRing),
-                                shape = RoundedCornerShape(NuvioTheme.radii.md)
-                            )
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = if (isSearchBoxFocused) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextTertiary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = if (searchQuery.isNotEmpty()) searchQuery else stringResource(R.string.tv_channels_search_hint),
-                                color = if (searchQuery.isNotEmpty()) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextTertiary,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSearchBoxFocused) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color.White.copy(alpha = 0.15f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "OK para digitar",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color.White.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { newQuery ->
-                            searchQuery = newQuery
-                            viewModel.setSearchQuery(newQuery)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(activeSearchInputFocusRequester)
-                            .focusProperties {
-                                up = gradeEpgFocusRequester
-                                left = voiceButtonFocusRequester
-                                right = if (searchQuery.isNotEmpty()) clearSearchFocusRequester else FocusRequester.Default
-                                down = categoriesContainerFocusRequester
-                            }
-                            .onFocusChanged { focusState ->
-                                if (focusState.isFocused) {
-                                    hasFocusedSearchField = true
-                                } else if (hasFocusedSearchField && isEditingSearch) {
-                                    isEditingSearch = false
-                                    keyboardController?.hide()
-                                }
-                            }
-                            .onPreviewKeyEvent { keyEvent ->
-                                if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
-                                    when (keyEvent.nativeKeyEvent.keyCode) {
-                                        KeyEvent.KEYCODE_ENTER,
-                                        KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                                            keyboardController?.hide()
-                                            isEditingSearch = false
-                                            runCatching { searchInputFocusRequester.requestFocus() }
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                            keyboardController?.hide()
-                                            isEditingSearch = false
-                                            runCatching { categoriesContainerFocusRequester.requestFocus() }
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        KeyEvent.KEYCODE_DPAD_UP -> {
-                                            keyboardController?.hide()
-                                            isEditingSearch = false
-                                            runCatching { gradeEpgFocusRequester.requestFocus() }
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        KeyEvent.KEYCODE_BACK -> {
-                                            keyboardController?.hide()
-                                            isEditingSearch = false
-                                            runCatching { searchInputFocusRequester.requestFocus() }
-                                            return@onPreviewKeyEvent true
-                                        }
-                                    }
-                                }
-                                false
-                            },
-                        keyboardOptions = KeyboardOptions.Default.copy(
-                            imeAction = ImeAction.Search,
-                            autoCorrectEnabled = false
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                keyboardController?.hide()
-                                isEditingSearch = false
-                                runCatching { searchInputFocusRequester.requestFocus() }
-                            }
-                        ),
-                        singleLine = true,
-                        shape = RoundedCornerShape(NuvioTheme.radii.md),
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.tv_channels_search_hint),
-                                color = NuvioTheme.colors.TextTertiary,
-                                fontSize = 13.sp
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = NuvioTheme.colors.Secondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = NuvioTheme.colors.BackgroundCard,
-                            unfocusedContainerColor = NuvioTheme.colors.BackgroundCard,
-                            focusedIndicatorColor = NuvioTheme.colors.FocusRing,
-                            unfocusedIndicatorColor = NuvioTheme.colors.Border,
-                            focusedTextColor = NuvioTheme.colors.TextPrimary,
-                            unfocusedTextColor = NuvioTheme.colors.TextPrimary,
-                            cursorColor = NuvioTheme.colors.FocusRing
-                        )
-                    )
-                }
-
-                // Botão de Limpar Busca (Aparece ao lado do campo para acesso fácil por D-pad)
-                if (searchQuery.isNotEmpty()) {
-                    var isClearButtonFocused by remember { mutableStateOf(false) }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            searchQuery = ""
-                            viewModel.setSearchQuery("")
-                            isEditingSearch = false
-                            runCatching { searchInputFocusRequester.requestFocus() }
-                        },
-                        modifier = Modifier
-                            .focusRequester(clearSearchFocusRequester)
-                            .focusProperties {
-                                up = addonsFocusRequester
-                                left = if (isEditingSearch) activeSearchInputFocusRequester else searchInputFocusRequester
-                                down = categoriesContainerFocusRequester
-                            }
-                            .onFocusChanged { isClearButtonFocused = it.isFocused }
-                            .size(46.dp)
-                            .border(
-                                width = if (isClearButtonFocused) 2.dp else 1.dp,
-                                color = if (isClearButtonFocused) NuvioTheme.colors.FocusRing else NuvioTheme.colors.Border,
-                                shape = RoundedCornerShape(NuvioTheme.radii.md)
-                            )
-                            .background(
-                                color = NuvioTheme.colors.BackgroundCard,
-                                shape = RoundedCornerShape(NuvioTheme.radii.md)
-                            )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Limpar busca",
-                            tint = if (isClearButtonFocused) Color.White else NuvioTheme.colors.TextTertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Linha 3: Barra de Categorias / Gêneros (Horizontal, deslocada para a direita para não cortar a aba "Todos")
+            // LINHA 2 SLIM: Faixa de Categorias
             LazyRow(
                 state = categoryListState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp)
                     .focusRequester(categoriesContainerFocusRequester)
                     .focusRestorer(categoryFocusRequesters.getOrNull(selectedCategoryIndex) ?: FocusRequester.Default),
-                contentPadding = PaddingValues(start = 10.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 itemsIndexed(categories) { index, cat ->
                     val isAll = cat == allLabel || cat.equals("todos", ignoreCase = true) || cat.equals("all", ignoreCase = true)
@@ -928,8 +646,6 @@ fun TvChannelsScreen(
                         else -> state.selectedCategory.equals(cat, ignoreCase = true)
                     }
                     var isCatFocused by remember { mutableStateOf(false) }
-                    val isLightAccent = NuvioTheme.colors.Secondary.luminance() > 0.45f
-                    val selectedTextColor = if (isLightAccent) Color.Black else Color.White
 
                     Button(
                         onClick = {
@@ -940,7 +656,9 @@ fun TvChannelsScreen(
                             }
                             viewModel.selectCategory(target)
                         },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier
+                            .height(30.dp)
                             .focusRequester(categoryFocusRequesters.getOrElse(index) { FocusRequester() })
                             .focusProperties {
                                 up = searchInputFocusRequester
@@ -954,10 +672,10 @@ fun TvChannelsScreen(
                                     lastFocusedCategoryIndex = index
                                 }
                             },
-                        shape = ButtonDefaults.shape(shape = RoundedCornerShape(20.dp)),
+                        shape = ButtonDefaults.shape(shape = RoundedCornerShape(16.dp)),
                         colors = ButtonDefaults.colors(
-                            containerColor = if (isSelected) NuvioTheme.colors.Secondary else Color.White.copy(alpha = 0.08f),
-                            contentColor = if (isSelected) selectedTextColor else Color.White,
+                            containerColor = if (isSelected) AccentCyan else TopControlBg,
+                            contentColor = if (isSelected) Color(0xFF0B0D14) else Color(0xFFCBD5E1),
                             focusedContainerColor = Color.White,
                             focusedContentColor = Color.Black
                         )
@@ -968,8 +686,8 @@ fun TvChannelsScreen(
                         ) {
                             val textColor = when {
                                 isCatFocused -> Color.Black
-                                isSelected -> selectedTextColor
-                                else -> Color.White
+                                isSelected -> Color(0xFF0B0D14)
+                                else -> Color(0xFFE2E8F0)
                             }
                             if (isFavCat) {
                                 Icon(
@@ -977,16 +695,16 @@ fun TvChannelsScreen(
                                     contentDescription = null,
                                     tint = when {
                                         isCatFocused -> Color.Black
-                                        isSelected -> selectedTextColor
+                                        isSelected -> Color(0xFF0B0D14)
                                         else -> Color(0xFFFFD700)
                                     },
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
                             Text(
                                 text = cat,
                                 color = textColor,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                         }
@@ -994,19 +712,18 @@ fun TvChannelsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Linha 4: Área Split-Screen: Lista à Esquerda e Pré-visualizador à Direita
+            // ÁREA SPLIT-SCREEN AMPLA: 6–7 Canais à Esquerda + Vídeo/EPG Completo à Direita
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Coluna da Esquerda: Lista de Canais
                 Box(
                     modifier = Modifier
-                        .weight(1.15f)
+                        .weight(1.05f)
                         .fillMaxHeight()
                 ) {
                     when {
@@ -1020,7 +737,7 @@ fun TvChannelsScreen(
                                         imageVector = Icons.Rounded.Extension,
                                         contentDescription = null,
                                         tint = Color.White.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(48.dp)
+                                        modifier = Modifier.size(46.dp)
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Text(
@@ -1040,7 +757,8 @@ fun TvChannelsScreen(
                                         onClick = { viewModel.setAddonsDialogVisible(true) },
                                         shape = ButtonDefaults.shape(shape = RoundedCornerShape(8.dp)),
                                         colors = ButtonDefaults.colors(
-                                            containerColor = NuvioTheme.colors.Secondary,
+                                            containerColor = AccentCyan,
+                                            contentColor = Color(0xFF0B0D14),
                                             focusedContainerColor = Color.White,
                                             focusedContentColor = Color.Black
                                         )
@@ -1057,8 +775,8 @@ fun TvChannelsScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    LoadingIndicator(modifier = Modifier.size(42.dp))
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LoadingIndicator(modifier = Modifier.size(40.dp))
+                                    Spacer(modifier = Modifier.height(10.dp))
                                     Text(
                                         text = stringResource(R.string.tv_channels_loading_channels),
                                         style = MaterialTheme.typography.bodyMedium,
@@ -1078,7 +796,7 @@ fun TvChannelsScreen(
                                         imageVector = Icons.Rounded.Tv,
                                         contentDescription = null,
                                         tint = Color.White.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(48.dp)
+                                        modifier = Modifier.size(46.dp)
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Text(
@@ -1104,20 +822,22 @@ fun TvChannelsScreen(
                                     .fillMaxSize()
                                     .focusRequester(channelListContainerFocusRequester)
                                     .focusRestorer(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 itemsIndexed(
                                     items = state.filteredChannels,
                                     key = { _, channel -> channel.stableKey() }
                                 ) { channelIndex, channel ->
                                     val isSelected = state.previewChannel?.stableKey() == channel.stableKey()
-                                    val isPlaying = isSelected && state.isPreviewPlaybackActive && state.previewStreams.isNotEmpty()
+                                    val isPlaying = state.playingChannel?.stableKey() == channel.stableKey() &&
+                                        state.isPreviewPlaybackActive
                                     val itemRequester = channelFocusRequesters.getOrPut(channelIndex) { FocusRequester() }
 
                                     TvChannelListItem(
                                         channel = channel,
                                         isSelected = isSelected,
                                         isPlaying = isPlaying,
+                                        nowEpochMs = nowEpochMs,
                                         modifier = Modifier
                                             .focusRequester(itemRequester)
                                             .focusProperties {
@@ -1140,7 +860,8 @@ fun TvChannelsScreen(
                                             viewModel.onChannelFocused(channel)
                                         },
                                         onClick = {
-                                            viewModel.onChannelClicked(channel, openFullscreen = true)
+                                            // 1º clique troca a prévia para este canal; 2º clique no mesmo canal já tocando abre Tela Cheia
+                                            viewModel.onChannelClicked(channel, openFullscreen = false)
                                         },
                                         onLongClick = {
                                             viewModel.toggleFavorite(channel)
@@ -1152,39 +873,50 @@ fun TvChannelsScreen(
                     }
                 }
 
-                // Coluna da Direita: Pré-visualizador
+                // Painel Direito: Player contínuo + Ações em 1 linha + Qualidades + EPG sempre visível
+                val inspectedChannel = state.previewChannel ?: state.playingChannel
                 TvChannelPreviewPanel(
-                    channel = state.previewChannel,
+                    channel = inspectedChannel,
+                    playingChannel = state.playingChannel,
                     streams = state.previewStreams,
                     selectedStreamIndex = state.selectedStreamIndex,
+                    selectedVariantIndex = state.selectedVariantIndex,
                     isLoading = state.isLoadingPreview,
                     errorMessage = state.previewErrorMessage,
                     playerPool = viewModel.playerPool,
                     isPreviewActive = state.isPreviewPlaybackActive,
+                    nowEpochMs = nowEpochMs,
                     panelFocusRequester = previewPanelFocusRequester,
                     onRequestChannelListFocus = focusChannelList,
                     onStartPlayback = {
-                        state.previewChannel?.let { viewModel.startChannelPreviewPlayback(it) }
+                        inspectedChannel?.let { viewModel.startChannelPreviewPlayback(it) }
                     },
                     onWatchFullscreen = {
+                        val activeTarget = state.playingChannel ?: inspectedChannel
                         val activeStream = state.activeStream
-                        if (onWatchFullscreenInMainPlayer != null && state.previewChannel != null && activeStream != null) {
-                            onWatchFullscreenInMainPlayer(state.previewChannel!!, activeStream)
+                        if (onWatchFullscreenInMainPlayer != null && activeTarget != null && activeStream != null && state.isPreviewPlaybackActive) {
+                            onWatchFullscreenInMainPlayer(activeTarget, activeStream)
                         } else {
-                            if (!state.isPreviewPlaybackActive && state.previewChannel != null) {
-                                viewModel.startChannelPreviewPlayback(state.previewChannel!!)
+                            if (!state.isPreviewPlaybackActive && activeTarget != null) {
+                                viewModel.startChannelPreviewPlayback(activeTarget)
                             }
                             viewModel.setFullscreen(true)
                         }
                     },
                     onToggleFavorite = {
-                        state.previewChannel?.let { viewModel.toggleFavorite(it) }
+                        inspectedChannel?.let { viewModel.toggleFavorite(it) }
                     },
                     onOpenSchedule = {
                         viewModel.setScheduleDialogVisible(true)
                     },
                     onStreamSelected = { idx ->
                         viewModel.selectStreamIndex(idx)
+                    },
+                    onVariantSelected = { variantIdx ->
+                        inspectedChannel?.let { viewModel.selectVariant(it, variantIdx) }
+                    },
+                    onPlaybackErrorFallback = {
+                        viewModel.tryFallbackOnPlaybackError()
                     },
                     modifier = Modifier
                         .weight(1.0f)
@@ -1206,7 +938,7 @@ fun TvChannelsScreen(
 
     TvChannelScheduleDialog(
         visible = state.isScheduleDialogVisible,
-        channel = state.previewChannel,
+        channel = state.previewChannel ?: state.playingChannel,
         onOpenFullGuide = {
             viewModel.setScheduleDialogVisible(false)
             isEpgGridMode = true

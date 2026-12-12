@@ -4,6 +4,21 @@ import androidx.compose.runtime.Immutable
 import com.nuvio.tv.data.repository.epg.ChannelEpgInfo
 
 @Immutable
+data class TvChannelVariant(
+    val id: String,
+    val type: String,
+    val name: String,
+    val qualityLabel: String,
+    val addonName: String,
+    val addonManifestUrl: String,
+    val addonLogo: String? = null,
+    val catalogId: String,
+    val catalogName: String,
+) {
+    fun stableKey(): String = "${addonManifestUrl.trim().removeSuffix("/")}:$type:$id"
+}
+
+@Immutable
 data class TvChannelItem(
     val id: String,
     val type: String,
@@ -19,6 +34,8 @@ data class TvChannelItem(
     val catalogName: String,
     val isFavorite: Boolean = false,
     val epgInfo: ChannelEpgInfo? = null,
+    val variants: List<TvChannelVariant> = emptyList(),
+    val qualityTags: List<String> = emptyList(),
 ) {
     val displayLogo: String?
         get() = logo?.takeIf { it.isNotBlank() } ?: poster?.takeIf { it.isNotBlank() }
@@ -29,7 +46,9 @@ data class TvChannelItem(
     fun stableKey(): String = "${addonManifestUrl.trim().removeSuffix("/")}:$type:$id"
 
     fun isFavoritedIn(keys: Set<String>): Boolean =
-        keys.contains(stableKey()) || keys.contains("$addonManifestUrl:$type:$id")
+        keys.contains(stableKey()) ||
+            keys.contains("$addonManifestUrl:$type:$id") ||
+            variants.any { keys.contains(it.stableKey()) }
 }
 
 @Immutable
@@ -63,6 +82,8 @@ data class TvChannelsUiState(
     val isLoadingChannels: Boolean = false,
     val channelsErrorMessage: String? = null,
     val previewChannel: TvChannelItem? = null,
+    val playingChannel: TvChannelItem? = null,
+    val selectedVariantIndex: Int = 0,
     val previewStreams: List<Stream> = emptyList(),
     val selectedStreamIndex: Int = 0,
     val isLoadingPreview: Boolean = false,

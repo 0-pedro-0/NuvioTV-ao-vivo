@@ -29,8 +29,9 @@ class TvChannelsViewModel @Inject constructor(
 
     /**
      * Ao focar no canal com o controle remoto D-pad:
-     * - Se autoplay estiver desativado (padrão): atualiza apenas metadados sem requisitar streams
-     * - Se autoplay estiver ativado: aguarda debounce de 450ms e inicia reprodução automática
+     * - Com autoplay desativado (padrão): atualiza apenas os metadados/EPG exibidos no painel,
+     *   MANTENDO a reprodução do canal previamente iniciado sem interrupções!
+     * - Com autoplay ativado: aguarda debounce de 450ms e troca a reprodução automaticamente.
      */
     fun onChannelFocused(channel: TvChannelItem) {
         if (uiState.value.previewChannel?.stableKey() == channel.stableKey()) return
@@ -38,11 +39,8 @@ class TvChannelsViewModel @Inject constructor(
 
         val isAutoplay = uiState.value.channelAutoplay
         if (!isAutoplay) {
-            if (uiState.value.isPreviewPlaybackActive) {
-                playerPool.stop()
-            }
             focusDebounceJob = viewModelScope.launch {
-                delay(120L)
+                delay(100L)
                 repository.selectChannelMetadata(channel)
             }
         } else {
@@ -55,20 +53,20 @@ class TvChannelsViewModel @Inject constructor(
 
     /**
      * Ao clicar no canal:
-     * - Com autoplay desativado: 1º clique inicia a prévia no split-screen; após ativo, clique abre tela cheia
-     * - Com autoplay ativado: clique abre tela cheia diretamente
+     * - Se o canal clicado NÃO é o canal em reprodução atual: inicia a reprodução dele no painel split-screen
+     *   (trocando o canal anterior apenas no momento do clique).
+     * - Se o canal clicado JÁ está tocando (ou se openFullscreen=true via Grade EPG / Gaveta): abre em Tela Cheia.
      */
     fun onChannelClicked(channel: TvChannelItem, openFullscreen: Boolean = false) {
         focusDebounceJob?.cancel()
         val currentUiState = uiState.value
         val isAutoplay = currentUiState.channelAutoplay
-        val isSameChannel = currentUiState.previewChannel?.stableKey() == channel.stableKey()
-        val isCurrentlyPlaying = isSameChannel && currentUiState.isPreviewPlaybackActive && currentUiState.previewStreams.isNotEmpty()
+        val activePlaying = currentUiState.playingChannel
+        val isSamePlaying = activePlaying?.stableKey() == channel.stableKey()
+        val isCurrentlyPlaying = isSamePlaying && currentUiState.isPreviewPlaybackActive && currentUiState.previewStreams.isNotEmpty()
 
         if (currentUiState.isFullscreen || openFullscreen) {
-            // Em tela cheia ou solicitado para abrir em tela cheia (ex: gaveta de zapping ou grade EPG):
-            // Inicia imediatamente a reprodução do canal selecionado em tela cheia
-            if (!isSameChannel || !isCurrentlyPlaying) {
+            if (!isSamePlaying || !isCurrentlyPlaying) {
                 repository.selectChannelForPreview(channel, startPlayback = true)
             }
             repository.setFullscreen(true)
@@ -77,19 +75,27 @@ class TvChannelsViewModel @Inject constructor(
 
         if (!isAutoplay) {
             if (!isCurrentlyPlaying) {
-                // 1º Clique obrigatório: inicia a prévia no painel split-screen
+                // 1º Clique: inicia a reprodução deste canal na prévia split-screen
                 repository.selectChannelForPreview(channel, startPlayback = true)
             } else {
-                // Já ativo: clique subsequente abre tela cheia
+                // 2º Clique no mesmo canal já em reprodução: abre em Tela Cheia
                 repository.setFullscreen(true)
             }
         } else {
-            // Com autoplay ativo no split-screen:
-            if (!isSameChannel || currentUiState.previewStreams.isEmpty()) {
+            if (!isSamePlaying || currentUiState.previewStreams.isEmpty()) {
                 repository.selectChannelForPreview(channel, startPlayback = true)
             }
             repository.setFullscreen(true)
         }
+    }
+
+    fun selectVariant(channel: TvChannelItem, variantIndex: Int) {
+        focusDebounceJob?.cancel()
+        repository.selectVariant(channel, variantIndex)
+    }
+
+    fun tryFallbackOnPlaybackError() {
+        repository.tryFallbackOnPlaybackError()
     }
 
     fun startChannelPreviewPlayback(channel: TvChannelItem) {

@@ -104,8 +104,8 @@ android {
         applicationId = "com.nuvio.livetv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1063
-        versionName = "1.0.0"
+        versionCode = 1064
+        versionName = "1.1.0"
 
         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"\"")
         buildConfigField("String", "INTRODB_API_URL", "\"\"")

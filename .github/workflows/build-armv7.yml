@@ -41,6 +41,7 @@ jobs:
           --tests 'com.nuvio.tv.data.repository.epg.XmlTvParserStreamingTest'
           --tests 'com.nuvio.tv.data.repository.TvCatalogFilterTest'
           --tests 'com.nuvio.tv.domain.model.AdultChannelDetectorTest'
+          --tests 'com.nuvio.tv.domain.model.TvChannelGrouperTest'
           --tests 'com.nuvio.tv.core.deeplink.DeepLinkParserTest'
           --tests 'com.nuvio.tv.ui.theme.ThemeBrandingTest'
           --tests 'com.nuvio.tv.updater.*'

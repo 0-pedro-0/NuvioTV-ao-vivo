@@ -367,12 +367,13 @@ class TvChannelsRepository @Inject constructor(
             }
 
             val favKeys = runCatching { tvChannelsDataStore.favoriteChannelKeys.first() }.getOrDefault(_uiState.value.favoriteKeys)
-            val enrichedChannels = loadedChannels.map { channel ->
+            val enrichedRaw = loadedChannels.map { channel ->
                 channel.copy(
                     isFavorite = channel.isFavoritedIn(favKeys),
                     epgInfo = tvEpgRepository.findEpgForChannel(channel)
                 )
             }
+            val enrichedChannels = com.nuvio.tv.domain.model.TvChannelGrouper.groupChannels(enrichedRaw)
 
             channelsMemoryCache[selectedUrls] = enrichedChannels
             val allCategories = extractCategories(enrichedChannels, _uiState.value.hideAdultChannels)
@@ -388,7 +389,12 @@ class TvChannelsRepository @Inject constructor(
                 )
                 val sections = buildCatalogSections(filtered, effectiveFavs)
                 val updatedPreview = current.previewChannel?.let { pc ->
-                    pc.copy(isFavorite = pc.isFavoritedIn(effectiveFavs))
+                    enrichedChannels.firstOrNull { it.stableKey() == pc.stableKey() }
+                        ?: pc.copy(isFavorite = pc.isFavoritedIn(effectiveFavs))
+                } ?: filtered.firstOrNull()
+                val updatedPlaying = current.playingChannel?.let { pl ->
+                    enrichedChannels.firstOrNull { it.stableKey() == pl.stableKey() }
+                        ?: pl.copy(isFavorite = pl.isFavoritedIn(effectiveFavs))
                 }
                 current.copy(
                     allChannels = enrichedChannels,
@@ -397,6 +403,7 @@ class TvChannelsRepository @Inject constructor(
                     categories = allCategories,
                     favoriteKeys = effectiveFavs,
                     previewChannel = updatedPreview,
+                    playingChannel = updatedPlaying,
                     isLoadingChannels = false,
                     channelsErrorMessage = if (enrichedChannels.isEmpty() && selectedAddons.isNotEmpty()) {
                         "Nenhum canal encontrado nos addons selecionados."
@@ -625,44 +632,34 @@ class TvChannelsRepository @Inject constructor(
         }
     }
 
+    /**
+     * Atualiza apenas o canal focado/inspecionado para exibir metadados e EPG no painel lateral
+     * SEM interromper a reprodução do canal previamente iniciado (playingChannel).
+     */
     fun selectChannelMetadata(channel: TvChannelItem?) {
-        loadStreamJob?.cancel()
-
         if (channel == null) {
-            _uiState.update {
-                it.copy(
-                    previewChannel = null,
-                    previewStreams = emptyList(),
-                    selectedStreamIndex = 0,
-                    isLoadingPreview = false,
-                    isPreviewPlaybackActive = false,
-                    previewErrorMessage = null,
-                    isFullscreen = false
-                )
-            }
+            _uiState.update { it.copy(previewChannel = null) }
             return
         }
 
         val enriched = channel.copy(isFavorite = channel.isFavoritedIn(_uiState.value.favoriteKeys))
-        _uiState.update {
-            it.copy(
-                previewChannel = enriched,
-                previewStreams = emptyList(),
-                selectedStreamIndex = 0,
-                isLoadingPreview = false,
-                isPreviewPlaybackActive = false,
-                previewErrorMessage = null
-            )
+        _uiState.update { current ->
+            current.copy(previewChannel = enriched)
         }
     }
 
-    fun selectChannelForPreview(channel: TvChannelItem?, startPlayback: Boolean = true) {
-        loadStreamJob?.cancel()
-
+    fun selectChannelForPreview(
+        channel: TvChannelItem?,
+        startPlayback: Boolean = true,
+        variantIndex: Int = 0
+    ) {
         if (channel == null) {
+            loadStreamJob?.cancel()
             _uiState.update {
                 it.copy(
                     previewChannel = null,
+                    playingChannel = null,
+                    selectedVariantIndex = 0,
                     previewStreams = emptyList(),
                     selectedStreamIndex = 0,
                     isLoadingPreview = false,
@@ -679,14 +676,28 @@ class TvChannelsRepository @Inject constructor(
             return
         }
 
-        val enriched = channel.copy(isFavorite = channel.isFavoritedIn(_uiState.value.favoriteKeys))
+        loadStreamJob?.cancel()
 
-        // Verifica cache de streams
-        val cached = streamMemoryCache[channel.stableKey()]
+        val enriched = channel.copy(isFavorite = channel.isFavoritedIn(_uiState.value.favoriteKeys))
+        val safeVariantIdx = if (enriched.variants.isNotEmpty()) {
+            variantIndex.coerceIn(0, enriched.variants.lastIndex)
+        } else 0
+        val targetVariant = enriched.variants.getOrNull(safeVariantIdx)
+        val targetManifestUrl = targetVariant?.addonManifestUrl ?: enriched.addonManifestUrl
+        val targetType = targetVariant?.type ?: enriched.type
+        val targetId = targetVariant?.id ?: enriched.id
+        val targetAddonName = targetVariant?.addonName ?: enriched.addonName
+        val targetAddonLogo = targetVariant?.addonLogo ?: enriched.addonLogo
+        val cacheKey = targetVariant?.stableKey() ?: enriched.stableKey()
+
+        // Verifica cache de streams para a variante selecionada
+        val cached = streamMemoryCache[cacheKey]
         if (!cached.isNullOrEmpty()) {
             _uiState.update {
                 it.copy(
                     previewChannel = enriched,
+                    playingChannel = enriched,
+                    selectedVariantIndex = safeVariantIdx,
                     previewStreams = cached,
                     selectedStreamIndex = 0,
                     isLoadingPreview = false,
@@ -694,13 +705,15 @@ class TvChannelsRepository @Inject constructor(
                     previewErrorMessage = null
                 )
             }
-            prefetchAdjacentStreams(channel)
+            prefetchAdjacentStreams(enriched)
             return
         }
 
         _uiState.update {
             it.copy(
                 previewChannel = enriched,
+                playingChannel = enriched,
+                selectedVariantIndex = safeVariantIdx,
                 previewStreams = emptyList(),
                 selectedStreamIndex = 0,
                 isLoadingPreview = true,
@@ -711,7 +724,7 @@ class TvChannelsRepository @Inject constructor(
 
         loadStreamJob = scope.launch(Dispatchers.IO) {
             runCatching {
-                val streamUrl = buildStreamUrl(channel.addonManifestUrl, channel.type, channel.id)
+                val streamUrl = buildStreamUrl(targetManifestUrl, targetType, targetId)
                 val response = safeApiCall(context) { addonApi.getStreams(streamUrl) }
                 val dtoList = when (response) {
                     is com.nuvio.tv.core.network.NetworkResult.Success -> response.data.streams.orEmpty()
@@ -719,7 +732,7 @@ class TvChannelsRepository @Inject constructor(
                 }
 
                 dtoList.mapNotNull { dto ->
-                    val domainStream = dto.toDomain(channel.addonName, channel.addonLogo)
+                    val domainStream = dto.toDomain(targetAddonName, targetAddonLogo)
                     val resolvedUrl = resolvePlayableTvStreamUrl(domainStream)
                     if (!resolvedUrl.isNullOrBlank()) {
                         if (domainStream.url != resolvedUrl) domainStream.copy(url = resolvedUrl) else domainStream
@@ -729,36 +742,65 @@ class TvChannelsRepository @Inject constructor(
                 }
             }.fold(
                 onSuccess = { streams ->
-                    streamMemoryCache[channel.stableKey()] = streams
+                    if (streams.isNotEmpty()) {
+                        streamMemoryCache[cacheKey] = streams
+                    }
                     _uiState.update { current ->
-                        if (current.previewChannel?.stableKey() == channel.stableKey()) {
+                        if (current.playingChannel?.stableKey() == enriched.stableKey() &&
+                            current.selectedVariantIndex == safeVariantIdx
+                        ) {
                             current.copy(
                                 previewStreams = streams,
                                 selectedStreamIndex = 0,
                                 isLoadingPreview = false,
                                 isPreviewPlaybackActive = streams.isNotEmpty(),
                                 previewErrorMessage = if (streams.isEmpty()) {
-                                    "Nenhuma transmissão encontrada para este canal"
+                                    "Nenhuma transmissão encontrada para esta qualidade"
                                 } else null
                             )
                         } else current
                     }
-                    prefetchAdjacentStreams(channel)
+                    if (streams.isNotEmpty()) {
+                        prefetchAdjacentStreams(enriched)
+                    } else if (safeVariantIdx + 1 < enriched.variants.size) {
+                        // Fallback automático para a próxima qualidade disponível caso esta não tenha stream
+                        selectChannelForPreview(enriched, startPlayback = true, variantIndex = safeVariantIdx + 1)
+                    }
                 },
                 onFailure = { err ->
-                    Log.w(TAG, "Failed to load stream for channel ${channel.name}: ${err.message}")
-                    _uiState.update { current ->
-                        if (current.previewChannel?.stableKey() == channel.stableKey()) {
-                            current.copy(
-                                previewStreams = emptyList(),
-                                isLoadingPreview = false,
-                                isPreviewPlaybackActive = false,
-                                previewErrorMessage = err.message ?: "Falha ao carregar transmissão"
-                            )
-                        } else current
+                    Log.w(TAG, "Failed to load stream for channel ${enriched.name}: ${err.message}")
+                    if (safeVariantIdx + 1 < enriched.variants.size) {
+                        selectChannelForPreview(enriched, startPlayback = true, variantIndex = safeVariantIdx + 1)
+                    } else {
+                        _uiState.update { current ->
+                            if (current.playingChannel?.stableKey() == enriched.stableKey()) {
+                                current.copy(
+                                    previewStreams = emptyList(),
+                                    isLoadingPreview = false,
+                                    isPreviewPlaybackActive = false,
+                                    previewErrorMessage = err.message ?: "Falha ao carregar transmissão"
+                                )
+                            } else current
+                        }
                     }
                 }
             )
+        }
+    }
+
+    fun selectVariant(channel: TvChannelItem, variantIndex: Int) {
+        selectChannelForPreview(channel, startPlayback = true, variantIndex = variantIndex)
+    }
+
+    fun tryFallbackOnPlaybackError() {
+        val current = _uiState.value
+        if (current.selectedStreamIndex + 1 < current.previewStreams.size) {
+            selectStreamIndex(current.selectedStreamIndex + 1)
+            return
+        }
+        val active = current.playingChannel ?: return
+        if (current.selectedVariantIndex + 1 < active.variants.size) {
+            selectChannelForPreview(active, startPlayback = true, variantIndex = current.selectedVariantIndex + 1)
         }
     }
 
@@ -829,7 +871,8 @@ class TvChannelsRepository @Inject constructor(
         val current = _uiState.value
         val list = current.filteredChannels
         if (list.isEmpty()) return
-        val currentIndex = list.indexOfFirst { it.stableKey() == current.previewChannel?.stableKey() }
+        val activeKey = (current.playingChannel ?: current.previewChannel)?.stableKey()
+        val currentIndex = list.indexOfFirst { it.stableKey() == activeKey }
         val nextIndex = if (currentIndex in list.indices) {
             (currentIndex + 1) % list.size
         } else 0
@@ -840,7 +883,8 @@ class TvChannelsRepository @Inject constructor(
         val current = _uiState.value
         val list = current.filteredChannels
         if (list.isEmpty()) return
-        val currentIndex = list.indexOfFirst { it.stableKey() == current.previewChannel?.stableKey() }
+        val activeKey = (current.playingChannel ?: current.previewChannel)?.stableKey()
+        val currentIndex = list.indexOfFirst { it.stableKey() == activeKey }
         val prevIndex = if (currentIndex in list.indices) {
             if (currentIndex - 1 < 0) list.size - 1 else currentIndex - 1
         } else list.size - 1
@@ -886,6 +930,13 @@ class TvChannelsRepository @Inject constructor(
                     pc.copy(isFavorite = pc.isFavoritedIn(newFavKeys))
                 }
             }
+            val updatedPlaying = if (current.playingChannel?.stableKey() == key || current.playingChannel?.stableKey() == legacyKey) {
+                current.playingChannel.copy(isFavorite = isNowFav)
+            } else {
+                current.playingChannel?.let { pl ->
+                    pl.copy(isFavorite = pl.isFavoritedIn(newFavKeys))
+                }
+            }
 
             current.copy(
                 allChannels = enrichedAll,
@@ -893,7 +944,8 @@ class TvChannelsRepository @Inject constructor(
                 favoriteKeys = newFavKeys,
                 selectedCategory = newCategory,
                 catalogSections = sections,
-                previewChannel = updatedPreview
+                previewChannel = updatedPreview,
+                playingChannel = updatedPlaying
             )
         }
 
