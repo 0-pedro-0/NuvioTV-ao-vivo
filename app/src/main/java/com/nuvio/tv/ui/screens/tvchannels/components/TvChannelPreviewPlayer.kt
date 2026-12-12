@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.tvchannels.components
 
+import android.util.Log
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -15,8 +16,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -28,17 +31,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import android.util.Log
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.nuvio.tv.core.player.TvChannelPreviewPlayerPool
 import com.nuvio.tv.core.player.TvLiveMediaSourceFactory
+import com.nuvio.tv.core.player.TvLiveRecoveryPolicy
 import com.nuvio.tv.ui.components.LoadingIndicator
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -54,18 +58,37 @@ fun TvChannelPreviewPlayer(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
 
-    val currentUrl by rememberUpdatedState(streamUrl)
-    val currentHeaders by rememberUpdatedState(headers)
     val currentIsPlaying by rememberUpdatedState(isPlaying)
     val currentOnFirstFrame by rememberUpdatedState(onFirstFrameRendered)
     val currentOnError by rememberUpdatedState(onError)
 
     var hasRenderedFirstFrame by remember(streamUrl) { mutableStateOf(false) }
     var isBuffering by remember(streamUrl) { mutableStateOf(true) }
+    var consecutiveRecoveryAttempts by remember(streamUrl) { mutableIntStateOf(0) }
+    var reconnectNonce by remember(streamUrl) { mutableIntStateOf(0) }
+    var pendingRecoveryJob by remember(streamUrl) { mutableStateOf<Job?>(null) }
 
     val player = remember(playerPool) {
         playerPool.acquire()
+    }
+
+    fun scheduleReconnect(delayMs: Long, reason: String) {
+        pendingRecoveryJob?.cancel()
+        val attempt = consecutiveRecoveryAttempts + 1
+        consecutiveRecoveryAttempts = attempt
+        isBuffering = true
+        Log.w(
+            "TvPreviewPlayer",
+            "Live auto-reconnect #$attempt/${TvLiveRecoveryPolicy.MAX_CONSECUTIVE_RECONNECTS} in ${delayMs}ms (reason=$reason)"
+        )
+        pendingRecoveryJob = coroutineScope.launch {
+            delay(delayMs)
+            if (currentIsPlaying) {
+                reconnectNonce += 1
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner, player) {
@@ -73,13 +96,17 @@ fun TvChannelPreviewPlayer(
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> player?.playWhenReady = false
                 Lifecycle.Event.ON_RESUME -> if (currentIsPlaying) player?.playWhenReady = true
-                Lifecycle.Event.ON_STOP -> playerPool.stop()
+                Lifecycle.Event.ON_STOP -> {
+                    pendingRecoveryJob?.cancel()
+                    playerPool.stop()
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
 
         onDispose {
+            pendingRecoveryJob?.cancel()
             lifecycleOwner.lifecycle.removeObserver(observer)
             playerPool.stop()
         }
@@ -102,42 +129,120 @@ fun TvChannelPreviewPlayer(
                         isBuffering = false
                         hasRenderedFirstFrame = true
                     }
-                    Player.STATE_ENDED -> isBuffering = false
+                    Player.STATE_ENDED -> {
+                        // Canais ao vivo não terminam naturalmente: STATE_ENDED indica encerramento
+                        // de conexão pelo servidor IPTV/proxy. Reconecta automaticamente.
+                        when (val action = TvLiveRecoveryPolicy.onStreamEnded(currentIsPlaying, consecutiveRecoveryAttempts)) {
+                            is TvLiveRecoveryPolicy.Action.ReconnectMediaSource -> {
+                                scheduleReconnect(action.delayMs, "STATE_ENDED")
+                            }
+                            TvLiveRecoveryPolicy.Action.SeekToLiveEdge -> {
+                                activePlayer.seekToDefaultPosition()
+                                activePlayer.prepare()
+                                activePlayer.playWhenReady = true
+                            }
+                            TvLiveRecoveryPolicy.Action.Fail -> {
+                                isBuffering = false
+                                currentOnError("Transmissão ao vivo encerrada pelo servidor")
+                            }
+                        }
+                    }
                     else -> Unit
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("TvPreviewPlayer", "ExoPlayer playback error: ${error.errorCodeName} (${error.errorCode})", error)
-                isBuffering = false
-                currentOnError(error.localizedMessage ?: "Erro ao reproduzir stream ao vivo")
+                when (val action = TvLiveRecoveryPolicy.onPlayerError(error, consecutiveRecoveryAttempts)) {
+                    TvLiveRecoveryPolicy.Action.SeekToLiveEdge -> {
+                        consecutiveRecoveryAttempts += 1
+                        isBuffering = true
+                        Log.w("TvPreviewPlayer", "Behind live window — seeking immediately to live edge")
+                        runCatching {
+                            activePlayer.seekToDefaultPosition()
+                            activePlayer.prepare()
+                            activePlayer.playWhenReady = true
+                        }.onFailure {
+                            scheduleReconnect(TvLiveRecoveryPolicy.backoffDelayMs(consecutiveRecoveryAttempts), error.errorCodeName)
+                        }
+                    }
+                    is TvLiveRecoveryPolicy.Action.ReconnectMediaSource -> {
+                        scheduleReconnect(action.delayMs, error.errorCodeName)
+                    }
+                    TvLiveRecoveryPolicy.Action.Fail -> {
+                        isBuffering = false
+                        currentOnError(error.localizedMessage ?: "Erro ao reproduzir stream ao vivo")
+                    }
+                }
             }
         }
 
         activePlayer.addListener(listener)
 
         onDispose {
+            pendingRecoveryJob?.cancel()
             activePlayer.removeListener(listener)
         }
     }
 
-    // Watchdog de Timeout de Buffering para evitar loop infinito em conexões travadas
-    LaunchedEffect(streamUrl, isBuffering, isPlaying, hasRenderedFirstFrame) {
+    // Zera o contador de reconexões após 15s de reprodução contínua saudável
+    LaunchedEffect(streamUrl, isPlaying, isBuffering, hasRenderedFirstFrame, consecutiveRecoveryAttempts) {
+        if (isPlaying && hasRenderedFirstFrame && !isBuffering && consecutiveRecoveryAttempts > 0) {
+            delay(TvLiveRecoveryPolicy.STABLE_PLAYBACK_RESET_MS)
+            if (isPlaying && hasRenderedFirstFrame && !isBuffering) {
+                consecutiveRecoveryAttempts = 0
+            }
+        }
+    }
+
+    // Watchdog 1: Timeout inicial de conexão (antes do primeiro frame)
+    LaunchedEffect(streamUrl, isBuffering, isPlaying, hasRenderedFirstFrame, reconnectNonce) {
         if (isPlaying && isBuffering && !hasRenderedFirstFrame && !streamUrl.isNullOrBlank()) {
-            delay(14_000L)
+            delay(TvLiveRecoveryPolicy.INITIAL_BUFFER_TIMEOUT_MS)
             if (isBuffering && !hasRenderedFirstFrame) {
-                Log.w("TvPreviewPlayer", "Live stream buffering timeout after 14s for: $streamUrl")
+                Log.w("TvPreviewPlayer", "Live stream initial buffering timeout after 14s for: $streamUrl")
                 currentOnError("Tempo limite ao conectar à transmissão ao vivo")
             }
         }
     }
 
-    LaunchedEffect(player, streamUrl, headers, isPlaying, isMuted) {
+    // Watchdog 2: Travamento silencioso em buffering durante a reprodução (após primeiro frame)
+    LaunchedEffect(streamUrl, isBuffering, isPlaying, hasRenderedFirstFrame, reconnectNonce) {
+        if (isPlaying && isBuffering && hasRenderedFirstFrame && !streamUrl.isNullOrBlank()) {
+            delay(TvLiveRecoveryPolicy.MID_PLAYBACK_STALL_TIMEOUT_MS)
+            if (isPlaying && isBuffering && hasRenderedFirstFrame) {
+                when (val action = TvLiveRecoveryPolicy.onMidPlaybackStall(isPlaying, consecutiveRecoveryAttempts)) {
+                    is TvLiveRecoveryPolicy.Action.ReconnectMediaSource -> {
+                        scheduleReconnect(action.delayMs, "MID_PLAYBACK_STALL")
+                    }
+                    TvLiveRecoveryPolicy.Action.SeekToLiveEdge -> {
+                        player?.seekToDefaultPosition()
+                        player?.prepare()
+                        player?.playWhenReady = true
+                    }
+                    TvLiveRecoveryPolicy.Action.Fail -> {
+                        isBuffering = false
+                        currentOnError("Conexão com o canal ao vivo perdida")
+                    }
+                }
+            }
+        }
+    }
+
+    // Controle de volume separado para não reiniciar o stream ao mutar/desmutar
+    LaunchedEffect(player, isMuted) {
+        player?.volume = if (isMuted) 0f else 1f
+    }
+
+    // Preparação e reconexão da fonte de mídia ao vivo
+    LaunchedEffect(player, streamUrl, headers, isPlaying, reconnectNonce) {
         val activePlayer = player ?: return@LaunchedEffect
-        activePlayer.volume = if (isMuted) 0f else 1f
+        pendingRecoveryJob?.cancel()
 
         if (isPlaying && !streamUrl.isNullOrBlank()) {
-            hasRenderedFirstFrame = false
+            if (reconnectNonce == 0) {
+                hasRenderedFirstFrame = false
+            }
             isBuffering = true
             runCatching {
                 val mediaSource = TvLiveMediaSourceFactory.createMediaSource(

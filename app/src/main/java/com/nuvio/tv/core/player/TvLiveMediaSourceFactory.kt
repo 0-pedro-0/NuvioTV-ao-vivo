@@ -77,11 +77,14 @@ object TvLiveMediaSourceFactory {
         val isDash = resolvedMimeType == MimeTypes.APPLICATION_MPD ||
             cleanUrl.contains(".mpd", ignoreCase = true)
 
-        // 5. Configura MediaItem com parâmetros de Live Stream
+        // 5. Configura MediaItem com parâmetros de Live Stream (offset seguro dentro da janela HLS)
         val mediaItemBuilder = MediaItem.Builder()
             .setUri(Uri.parse(cleanUrl))
             .setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(8_000L)
+                    .setMinOffsetMs(4_000L)
+                    .setMaxOffsetMs(20_000L)
                     .setMaxPlaybackSpeed(1.02f)
                     .setMinPlaybackSpeed(0.98f)
                     .build()
@@ -98,15 +101,18 @@ object TvLiveMediaSourceFactory {
 
         Log.d(TAG, "Creating Live TV MediaSource for: $cleanUrl (isHls=$isHls, isDash=$isDash, mime=${mediaItem.localConfiguration?.mimeType})")
 
-        // 6. Retorna a MediaSource adequada
+        // 6. Retorna a MediaSource adequada com política robusta de retry para IPTV ao vivo
+        val liveErrorPolicy = TvLiveLoadErrorHandlingPolicy()
         return when {
             isHls -> {
                 HlsMediaSource.Factory(dataSourceFactory)
                     .setAllowChunklessPreparation(true)
+                    .setLoadErrorHandlingPolicy(liveErrorPolicy)
                     .createMediaSource(mediaItem)
             }
             isDash -> {
                 DashMediaSource.Factory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(liveErrorPolicy)
                     .createMediaSource(mediaItem)
             }
             else -> {
@@ -114,6 +120,7 @@ object TvLiveMediaSourceFactory {
                     .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)
                     .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
                 DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                    .setLoadErrorHandlingPolicy(liveErrorPolicy)
                     .createMediaSource(mediaItem)
             }
         }

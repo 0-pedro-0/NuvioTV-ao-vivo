@@ -2,6 +2,7 @@ package com.nuvio.tv.core.player
 
 import android.content.Context
 import android.util.Log
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -90,21 +91,23 @@ class TvChannelPreviewPlayerPool @Inject constructor(
     }
 
     private fun createPlayer(): ExoPlayer {
-        // Buffer reforçado para IPTV estável na Xiaomi Mi TV Stick 4K (Amlogic S905Y4 / 2GB RAM):
-        // - Margem de 25s a 45s para absorver oscilações de rota IPTV sem travamentos
-        // - Teto de segurança de 56 MB em RAM para evitar OOM em streams FHD/4K
-        // - Prioridade total aos decodificadores de hardware (MediaCodec VPU) com fallback para extensões
+        // Buffer calibrado especificamente para TV ao vivo / IPTV na Xiaomi Mi TV Stick 4K (2GB RAM):
+        // - Janela de 12s a 20s (histerese curta de 8s): impede que o ExoPlayer pare de ler o socket TCP
+        //   por 15-20s (o que faz servidores IPTV/Xtream derrubarem a conexão após ~1 minuto) e permanece
+        //   dentro da janela deslizante padrão de playlists HLS ao vivo (18s-36s).
+        // - prioritizeTimeOverSizeThresholds = true evita travamentos em STATE_BUFFERING em canais FHD/4K.
+        // - backBuffer = 0 economiza RAM em transmissões ao vivo.
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
-                /* minBufferMs = */ 25_000,
-                /* maxBufferMs = */ 45_000,
+                /* minBufferMs = */ 12_000,
+                /* maxBufferMs = */ 20_000,
                 /* bufferForPlaybackMs = */ 2_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 5_000
+                /* bufferForPlaybackAfterRebufferMs = */ 4_000
             )
-            .setTargetBufferBytes(56 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(5_000, false)
+            .setTargetBufferBytes(32 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(0, false)
             .build()
 
         val renderersFactory = DefaultRenderersFactory(context)
@@ -123,11 +126,20 @@ class TvChannelPreviewPlayerPool @Inject constructor(
 
         val defaultDataSourceFactory = PlayerPlaybackNetworking.createDataSourceFactory(context, emptyMap())
         val defaultMediaSourceFactory = DefaultMediaSourceFactory(defaultDataSourceFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(TvLiveLoadErrorHandlingPolicy())
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
 
         return ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(defaultMediaSourceFactory)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
