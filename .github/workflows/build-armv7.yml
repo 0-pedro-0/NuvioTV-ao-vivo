@@ -1,15 +1,31 @@
-name: Build Nuvio TV ARMv7
+name: Build & Release Nuvio TV ARMv7
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "assets/**"
+    tags:
+      - "*.*.*"
+      - "v*.*.*"
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publicar APK como GitHub Release?"
+        type: boolean
+        default: true
+      release_tag:
+        description: "Tag da Release (vazio = usa versionName do build.gradle.kts)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: build-armv7-${{ github.ref }}
+  group: build-armv7-main
   cancel-in-progress: true
 
 jobs:
@@ -78,3 +94,30 @@ jobs:
           path: app/build/outputs/apk/full/debug/app-full-armeabi-v7a-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          fi
+
+          CLEAN_VER="${TAG#v}"
+          SRC_APK="app/build/outputs/apk/full/release/app-full-armeabi-v7a-release.apk"
+          RELEASE_APK="NuvioTV-${CLEAN_VER}-armeabi-v7a-release.apk"
+          cp "$SRC_APK" "$RELEASE_APK"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RELEASE_APK" --clobber
+          else
+            gh release create "$TAG" "$RELEASE_APK" \
+              --title "Nuvio TV v${CLEAN_VER} (ARMv7 — Mi TV Stick 4K)" \
+              --generate-notes \
+              --latest
+          fi

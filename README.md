@@ -20,7 +20,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/0-pedro-0/NuvioTV-ao-vivo/actions/workflows/build-armv7.yml">📦 Baixar APK (GitHub Actions)</a> ·
+    <a href="https://github.com/0-pedro-0/NuvioTV-ao-vivo/releases/latest">📦 Baixar Última Versão (APK)</a> ·
     <a href="#-funcionalidades">✨ Funcionalidades</a> ·
     <a href="#-otimizações-para-mi-tv-stick-4k">⚡ Otimizações</a> ·
     <a href="#-instalação-na-tv">📱 Instalação</a>
@@ -82,11 +82,10 @@ Projetado especificamente para rodar liso no hardware da **Xiaomi Mi TV Stick 4K
 
 ## 📱 Instalação na TV
 
-1. Acesse a aba **[Actions → Build Nuvio TV ARMv7](https://github.com/0-pedro-0/NuvioTV-ao-vivo/actions/workflows/build-armv7.yml)** e abra a execução mais recente marcada com ✅.
-2. Na seção **Artifacts** (rodapé da página), baixe **`NuvioTV-ARMv7-Release`** (~40 MB) e extraia o arquivo `.apk` do `.zip`.
-3. Envie o APK para a Mi TV Stick 4K / Android TV (via *Send Files to TV*, *adb install* ou pendrive USB) e instale normalmente.
+1. Baixe o arquivo **`NuvioTV-*-armeabi-v7a-release.apk`** na página de **[Releases](https://github.com/0-pedro-0/NuvioTV-ao-vivo/releases/latest)** (ou na aba [Actions](https://github.com/0-pedro-0/NuvioTV-ao-vivo/actions/workflows/build-armv7.yml)).
+2. Envie o APK para a Mi TV Stick 4K / Android TV (via *Send Files to TV*, *adb install* ou pendrive USB) e instale normalmente.
    - Todas as compilações usam a mesma chave de assinatura persistente, permitindo **atualizar por cima** mantendo seus Addons e Favoritos.
-4. No primeiro uso, abra **Addons** na barra lateral (ou escaneie o QR Code pelo celular) para adicionar seus addons de TV ao vivo.
+3. No primeiro uso, abra **Addons** na barra lateral (ou escaneie o QR Code pelo celular) para adicionar seus addons de TV ao vivo.
 
 ---
 
