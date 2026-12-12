@@ -269,7 +269,7 @@ fun TvChannelPreviewPanel(
             }
 
             // Pill transitório discreto no canto inferior esquerdo (some após 3s para não cobrir placar)
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showTransientLivePill,
                 enter = fadeIn(),
                 exit = fadeOut(),
