@@ -36,16 +36,22 @@ jobs:
           touch local.dev.properties
 
       - name: Run Unit Tests
-        run: >-
-          ./gradlew :app:testFullDebugUnitTest
-          --tests 'com.nuvio.tv.data.repository.epg.XmlTvParserStreamingTest'
-          --tests 'com.nuvio.tv.data.repository.TvCatalogFilterTest'
-          --tests 'com.nuvio.tv.domain.model.AdultChannelDetectorTest'
-          --tests 'com.nuvio.tv.domain.model.TvChannelGrouperTest'
-          --tests 'com.nuvio.tv.core.deeplink.DeepLinkParserTest'
-          --tests 'com.nuvio.tv.ui.theme.ThemeBrandingTest'
-          --tests 'com.nuvio.tv.updater.*'
-          --stacktrace
+        run: |
+          set -o pipefail
+          if ! ./gradlew :app:testFullDebugUnitTest \
+            --tests 'com.nuvio.tv.data.repository.epg.XmlTvParserStreamingTest' \
+            --tests 'com.nuvio.tv.data.repository.TvCatalogFilterTest' \
+            --tests 'com.nuvio.tv.domain.model.AdultChannelDetectorTest' \
+            --tests 'com.nuvio.tv.domain.model.TvChannelGrouperTest' \
+            --tests 'com.nuvio.tv.core.deeplink.DeepLinkParserTest' \
+            --tests 'com.nuvio.tv.ui.theme.ThemeBrandingTest' \
+            --tests 'com.nuvio.tv.updater.*' \
+            --stacktrace 2>&1 | tee gradle-test.log; then
+            grep -E "e: file:|FAILURE:|FAILED|AssertionError|error:|What went wrong" gradle-test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Assemble ARMv7 Release & Debug APKs
         run: >-
